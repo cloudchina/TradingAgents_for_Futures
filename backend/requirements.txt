@@ -8,12 +8,14 @@ pandas==2.2.3
 numpy==1.26.4
 plotly==5.24.1
 kaleido==0.2.1
+matplotlib>=3.8.0
 PyYAML==6.0.2
 loguru==0.7.3
 aiofiles==24.1.0
 httpx==0.28.1
+beautifulsoup4>=4.12.0
+lxml>=4.9.0
 akshare>=1.14.0
 openai>=1.50.0
-# 【三评 / 阶段1】测试依赖（CI 硬门禁，对应 memory-system-plan.md 第十章）
 pytest>=8.0.0
 

@@ -150,8 +150,8 @@ class CommodityService:
         """
         configured = set(self.get_symbols())
         try:
-            import akshare as ak
             from modules.main_contract_sync import normalize_contract
+            from modules.spot_snapshot import fetch_spot_snapshot
         except ImportError:
             logger.error("akshare 未安装，无法获取主力合约")
             return self._load_dominant_cache()
@@ -162,7 +162,7 @@ class CommodityService:
         for back in range(7):
             date_str = (datetime.now() - timedelta(days=back)).strftime("%Y%m%d")
             try:
-                df = ak.futures_spot_price(date_str)
+                df = fetch_spot_snapshot(date_str)
             except Exception as e:
                 logger.warning(f"获取 {date_str} 行情快照失败: {e}")
                 continue
@@ -220,7 +220,8 @@ class CommodityService:
     # ---------- 新浪财经补充源（生意社/100ppi 未收录的品种） ----------
 
     # 新浪期货行情列表的品种名与 commodities.yaml 的 name 不一致时的修正表
-    _SINA_CN_NAME_FIX = {"AP": "鲜苹果"}
+    # （必须与 ak.futures_symbol_mark() 返回的 symbol 完全一致，否则该接口直接 KeyError）
+    _SINA_CN_NAME_FIX = {"AP": "鲜苹果", "EC": "集运指数(欧线)期货"}
 
     def _fetch_missing_from_sina(self, symbols: List[str]) -> Dict[str, str]:
         """

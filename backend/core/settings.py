@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     LLM_MODEL: str = Field(default="qwen-plus", description="默认LLM模型名称")
     LLM_CONFIG_PATH: str = Field(
         default="",
-        description="LLM运行时配置文件路径，默认 <DATA_ROOT_DIR>/../config/llm_config.json",
+        description="LLM运行时配置文件路径，默认 <DATA_ROOT_DIR>/../../config/llm_config.json",
     )
 
     # SMTP 邮件配置（auto_email 自动发送使用；普通配置放 backend/.env 即可，系统环境变量可覆盖）
@@ -49,6 +49,23 @@ class Settings(BaseSettings):
     MEMORY_BACKFILL_ENABLED: bool = Field(default=True, description="启动时自动拉起复盘回填调度")
     # 【三评 K】默认 21:00：需晚于定时分析（默认 20:00），否则当天 episode 还没写完就回填
     MEMORY_BACKFILL_TIME: str = Field(default="21:00", description="每日回填触发时间 HH:MM")
+
+    # 趋势关键位置（日K/60分钟K 位置判断 + 命中跟踪）定时刷新
+    POSITION_SCHEDULE_ENABLED: bool = Field(
+        default=True, description="启动时自动拉起趋势关键位置定时刷新"
+    )
+    # 19:00：当日日K已落盘（夜盘属于下一交易日），早于定时分析，便于分析前复用快照
+    POSITION_SCHEDULE_TIME: str = Field(
+        default="19:00", description="趋势关键位置每日刷新时间 HH:MM"
+    )
+
+    # 事件盘中提醒：日盘/夜盘每 N 分钟检查一次映射品种波动，超阈值提升事件强度并提醒
+    EVENT_ALERT_ENABLED: bool = Field(
+        default=True, description="启动时自动拉起事件盘中提醒调度"
+    )
+    EVENT_ALERT_INTERVAL_MINUTES: int = Field(
+        default=60, description="盘中检查间隔（分钟）"
+    )
 
     # 系统配置
     DEFAULT_DAYS_BACK: int = Field(default=3, description="默认回溯天数")

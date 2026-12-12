@@ -23,9 +23,9 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-import akshare as ak
 import pandas as pd
 from modules.progress import ProgressReporter
+from modules.spot_snapshot import fetch_spot_snapshot
 from loguru import logger
 
 
@@ -197,7 +197,7 @@ class MainContractSync(ProgressReporter):
         """联网查询某交易日的全部品种主力合约（一次返回全部品种）"""
         for attempt in range(3):
             try:
-                df = ak.futures_spot_price(date_compact)
+                df = fetch_spot_snapshot(date_compact)
                 if df is None or df.empty:
                     return {}
                 mapping = {}

@@ -13,6 +13,7 @@ RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sou
     && apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
+    fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
 # 配置 pip 国内镜像并安装 Python 依赖
@@ -29,6 +30,7 @@ RUN mkdir -p /app/data/qihuo/database/inventory \
     /app/data/qihuo/database/technical_analysis \
     /app/data/qihuo/database/basis \
     /app/data/qihuo/database/receipt \
+    /app/data/qihuo/database/position \
     /app/data/qihuo/cache/analysis \
     /app/data/qihuo/trading_agents_results \
     /app/data/logs

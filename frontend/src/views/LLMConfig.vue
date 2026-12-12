@@ -33,12 +33,13 @@
             v-model="form.api_key"
             type="password"
             show-password
-            placeholder="sk-xxxxxxxxxxxxxxxx"
+            :placeholder="form.configured ? '留空 = 保持当前密钥不变' : 'sk-xxxxxxxxxxxxxxxx'"
             clearable
             autocomplete="new-password"
           />
           <div class="hint">
-            当前：{{ form.api_key_masked || '未配置' }}。密钥仅保存在服务端配置文件中，不会写入代码仓库。
+            服务端只回传脱敏值，明文不会下发到浏览器。当前：{{ form.api_key_masked || '未配置' }}。
+            密钥仅保存在服务端持久化文件中，不会写入代码仓库。
           </div>
         </el-form-item>
 
@@ -146,7 +147,8 @@ const form = reactive({
 function applyConfig(cfg) {
   if (!cfg) return
   form.base_url = cfg.base_url || ''
-  form.api_key = cfg.api_key || ''
+  // 明文密钥不由接口下发：输入框始终从空开始，留空保存即保持原密钥不变
+  form.api_key = ''
   form.api_key_masked = cfg.api_key_masked || ''
   form.model = cfg.model || ''
   form.configured = !!cfg.configured
@@ -185,7 +187,7 @@ async function handleSave() {
   try {
     const res = await store.saveLlmConfig({
       base_url: form.base_url.trim(),
-      api_key: form.api_key.trim(),
+      api_key: form.api_key.trim() || undefined,
       model: form.model.trim(),
     })
     applyConfig(res?.config || store.llmConfig)

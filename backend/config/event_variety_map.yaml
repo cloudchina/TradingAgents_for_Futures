@@ -1,0 +1,293 @@
+# 事件主题 → 品种传导图谱
+#
+# 用途：
+#   1. 把归档的新闻按主题归类（强关键词直接命中，弱关键词需同时出现商品语境）；
+#   2. 按「主题 + 日期」聚合为事件节点，用于历史时间线；
+#   3. 统计升级 / 缓和词频标注阶段，并按事件后品种实际波动计算强度；
+#   4. 查询某品种时反查其所属主题及相关事件。
+#
+# 扩展方式：新增主题只需在 topics 下追加一段，品种可复用 variety_groups，无需改代码。
+# direction 取值：long / short / both（both 表示方向由事件性质决定，不参与方向命中统计）
+# lag_days：事件发酵到盘面反应的常见滞后（日历日）
+
+# 事件强度：按事件后「冲击窗口」内品种的实际波动分档（不看报道数量）
+#   国内事件：事件后 1 个交易日的最大波动
+#   海外事件：考虑时差，最多 2 个交易日（topic.overseas=true 或命中 overseas_keywords）
+# aggregation:
+#   core   = 取主题配置里的第一个品种（核心品种，如原油/螺纹）定档（默认，区分度最好）
+#   max    = 任一映射品种达到阈值即计入
+#   median = 取映射品种的中位数，衡量事件波及广度
+impact:
+  window: 5                 # 事件研究法的观察窗口（用于区间累计、波动率对比）
+  domestic_days: 1          # 国内事件冲击窗口
+  overseas_days: 2          # 海外事件冲击窗口
+  intraday_threshold: 5.0   # 盘中（未收盘）波动达到该百分比即提升强度并弹窗提醒
+  aggregation: core
+  levels:
+    - {move: 5.0, level: 5}
+    - {move: 3.0, level: 4}
+    - {move: 2.0, level: 3}
+    - {move: 1.0, level: 2}
+  # 未显式标注 overseas 的主题，命中这些词也按海外事件处理
+  overseas_keywords: [美国, 美联储, 特朗普, 白宫, 欧盟, 欧洲, 中东, 伊朗, 以色列, 俄罗斯, 俄乌, 海外, 沙特, 也门, 胡塞]
+
+# 默认阶段词：主题未单独配置 stage_rules 时使用
+default_stage_rules:
+  escalate: [升级, 加码, 收紧, 制裁, 冲突, 袭击, 停产, 减产, 超预期, 部署, 查处, 禁止]
+  ease: [缓和, 停火, 和谈, 放松, 增产, 解除, 不及预期, 暂缓, 恢复, 取消]
+
+# 品种组：主题通过 variety_groups 复用，避免重复维护
+variety_groups:
+  precious:
+    - {symbol: AU, channel: 避险与美元利率, direction: both, lag_days: 0}
+    - {symbol: AG, channel: 避险与工业需求, direction: both, lag_days: 0}
+  base_metals:
+    - {symbol: CU, channel: 宏观需求与美元, direction: both, lag_days: 0}
+    - {symbol: AL, channel: 成本与需求, direction: both, lag_days: 1}
+    - {symbol: ZN, channel: 需求与冶炼供给, direction: both, lag_days: 1}
+    - {symbol: NI, channel: 需求与镍矿供给, direction: both, lag_days: 1}
+    - {symbol: SN, channel: 需求与缅甸供给, direction: both, lag_days: 1}
+    - {symbol: PB, channel: 需求与再生铅供给, direction: both, lag_days: 1}
+    - {symbol: AO, channel: 铝土矿与电解铝需求, direction: both, lag_days: 1}
+    - {symbol: BC, channel: 宏观需求与美元, direction: both, lag_days: 0}
+  ferrous:
+    - {symbol: RB, channel: 钢材供需与利润, direction: both, lag_days: 0}
+    - {symbol: HC, channel: 板材供需与出口, direction: both, lag_days: 0}
+    - {symbol: I, channel: 铁矿发运与钢厂利润, direction: both, lag_days: 1}
+    - {symbol: J, channel: 焦化利润与限产, direction: both, lag_days: 1}
+    - {symbol: JM, channel: 焦煤供给与进口, direction: both, lag_days: 1}
+    - {symbol: SF, channel: 铁合金成本与钢厂需求, direction: both, lag_days: 1}
+    - {symbol: SM, channel: 锰矿与铁合金供给, direction: both, lag_days: 1}
+    - {symbol: SS, channel: 镍生铁与不锈钢需求, direction: both, lag_days: 1}
+  building:
+    - {symbol: FG, channel: 地产竣工与冷修, direction: both, lag_days: 1}
+    - {symbol: SA, channel: 光伏玻璃与纯碱供给, direction: both, lag_days: 1}
+  new_energy:
+    - {symbol: SI, channel: 光伏需求与限产, direction: both, lag_days: 1}
+    - {symbol: LC, channel: 锂矿供给与储能需求, direction: both, lag_days: 0}
+    - {symbol: PS, channel: 多晶硅产能与光伏装机, direction: both, lag_days: 0}
+  energy:
+    - {symbol: SC, channel: 原油供给与地缘风险, direction: both, lag_days: 0}
+    - {symbol: FU, channel: 原油成本与船燃需求, direction: both, lag_days: 1}
+    - {symbol: LU, channel: 原油成本与低硫需求, direction: both, lag_days: 1}
+    - {symbol: BU, channel: 原油成本与道路需求, direction: both, lag_days: 1}
+    - {symbol: PG, channel: 液化气成本与化工需求, direction: both, lag_days: 0}
+  petrochem:
+    - {symbol: TA, channel: 芳烃成本与聚酯需求, direction: both, lag_days: 2}
+    - {symbol: PX, channel: 芳烃成本与调油, direction: both, lag_days: 1}
+    - {symbol: EG, channel: 乙烯成本与聚酯需求, direction: both, lag_days: 2}
+    - {symbol: MA, channel: 甲醇成本与烯烃需求, direction: both, lag_days: 0}
+    - {symbol: PP, channel: 聚烯烃成本与需求, direction: both, lag_days: 2}
+    - {symbol: L, channel: 聚烯烃成本与农膜需求, direction: both, lag_days: 2}
+    - {symbol: V, channel: 电石成本与地产需求, direction: both, lag_days: 1}
+    - {symbol: EB, channel: 纯苯成本与家电需求, direction: both, lag_days: 1}
+  shipping:
+    - {symbol: EC, channel: 航线运价与绕行, direction: both, lag_days: 0}
+  oilseeds:
+    - {symbol: M, channel: 大豆成本与养殖需求, direction: both, lag_days: 1}
+    - {symbol: Y, channel: 豆油供给与油脂需求, direction: both, lag_days: 1}
+    - {symbol: P, channel: 棕榈油产区与出口, direction: both, lag_days: 1}
+    - {symbol: OI, channel: 菜籽供给与油脂需求, direction: both, lag_days: 1}
+    - {symbol: RM, channel: 菜籽供给与水产需求, direction: both, lag_days: 1}
+    - {symbol: A, channel: 国产大豆与蛋白需求, direction: both, lag_days: 1}
+    - {symbol: B, channel: 大豆进口与压榨, direction: both, lag_days: 1}
+  grains:
+    - {symbol: C, channel: 玉米供需与深加工, direction: both, lag_days: 1}
+    - {symbol: CS, channel: 淀粉成本与需求, direction: both, lag_days: 1}
+    - {symbol: JD, channel: 蛋鸡存栏与饲料成本, direction: both, lag_days: 1}
+    - {symbol: LH, channel: 生猪存栏与消费, direction: both, lag_days: 1}
+  soft:
+    - {symbol: SR, channel: 白糖产区与进口, direction: both, lag_days: 1}
+    - {symbol: CF, channel: 棉花供需与纺服出口, direction: both, lag_days: 1}
+    - {symbol: CY, channel: 棉纱成本与需求, direction: both, lag_days: 1}
+    - {symbol: RU, channel: 橡胶产区与轮胎需求, direction: both, lag_days: 1}
+    - {symbol: NR, channel: 20号胶供给与轮胎需求, direction: both, lag_days: 1}
+  pulp:
+    - {symbol: SP, channel: 木浆供给与纸品需求, direction: both, lag_days: 1}
+
+topics:
+  # ── 海外宏观 ──────────────────────────────────────────────
+  - id: fed_policy
+    name: 美联储与利率决议
+    overseas: true
+    keywords: [美联储, FOMC, 鲍威尔, 点阵图, 利率决议]
+    context_keywords: [降息, 加息, 缩表, 美元指数]
+    search_queries: [美联储 利率决议, 美联储 降息 商品]
+    gdelt_query: '( "Federal Reserve" OR FOMC ) ( rate OR Powell )'
+    variety_groups: [precious, base_metals]
+    stage_rules:
+      escalate: [加息, 鹰派, 超预期, 推迟降息, 缩表]
+      ease: [降息, 鸽派, 不及预期, 放缓, 结束加息]
+
+  - id: us_inflation
+    name: 美国通胀与就业
+    overseas: true
+    keywords: [美国CPI, 美国PPI, 非农, 美国失业率, PCE物价]
+    context_keywords: [通胀数据, 就业数据]
+    search_queries: [美国CPI 商品, 非农 黄金]
+    variety_groups: [precious, base_metals]
+    stage_rules:
+      escalate: [超预期, 反弹, 升温, 强劲]
+      ease: [回落, 降温, 疲软, 不及预期]
+
+  # ── 国内宏观与政策 ────────────────────────────────────────
+  - id: china_macro
+    name: 国内宏观与稳增长
+    keywords: [降准, 政治局会议, 中央经济工作会议, 专项债, 特别国债, 国务院常务会议, 稳增长]
+    context_keywords: [货币政策, 财政政策, 扩大内需]
+    search_queries: [政治局会议 经济, 专项债 基建]
+    variety_groups: [ferrous, building, base_metals]
+    stage_rules:
+      escalate: [加码, 超预期, 提前批, 扩大]
+      ease: [退坡, 不及预期, 收紧, 放缓]
+
+  - id: real_estate
+    name: 地产与基建
+    keywords: [房地产, 楼市, 保交楼, 城中村改造, 新开工, 基建投资]
+    context_keywords: [地产政策, 限购, 房贷利率]
+    search_queries: [房地产 政策 钢材, 基建 投资 需求]
+    variety_groups: [ferrous, building]
+    stage_rules:
+      escalate: [放松, 刺激, 回暖, 超预期, 加快]
+      ease: [下滑, 走弱, 不及预期, 收紧]
+
+  - id: domestic_supply
+    name: 反内卷与供给治理
+    keywords: [反内卷, 内卷式竞争, 低价无序竞争, 统一大市场, 落后产能, 产能治理, 产能置换, 反不正当竞争, 供给侧改革]
+    context_keywords: [去产能, 产能出清, 淘汰落后, 收储]
+    search_queries: [反内卷 商品, 反内卷 期货, 产能治理 大宗商品]
+    variety_groups: [ferrous, building, new_energy]
+    varieties:
+      - {symbol: AL, channel: 电解铝产能天花板, direction: long, lag_days: 5}
+    stage_rules:
+      escalate: [部署, 启动, 整治, 严禁, 停产, 限产, 减产, 督察, 约谈, 查处, 淘汰, 出清, 收储]
+      ease: [暂缓, 放松, 松绑, 辟谣, 澄清, 取消, 延后, 退出, 不搞一刀切]
+
+  # ── 能源 ──────────────────────────────────────────────────
+  - id: opec_supply
+    name: OPEC+与原油供给
+    overseas: true
+    keywords: [OPEC, 欧佩克, 原油产量, 减产协议, 增产协议]
+    context_keywords: [沙特减产, 俄罗斯石油, 原油库存]
+    search_queries: [OPEC 减产, 原油 增产]
+    gdelt_query: '( OPEC OR "oil supply" ) ( cut OR output )'
+    variety_groups: [energy, petrochem]
+    stage_rules:
+      escalate: [减产, 延长减产, 超预期减产, 停产]
+      ease: [增产, 退出减产, 释放产能, 恢复产量]
+
+  - id: energy_power
+    name: 能源电力与限电
+    keywords: [限电, 电价, 电改, 能耗双控, 煤炭保供, 迎峰度夏]
+    context_keywords: [电力紧张, 用电高峰, 煤价]
+    search_queries: [限电 商品, 电价 电解铝]
+    variety_groups: [ferrous, petrochem]
+    varieties:
+      - {symbol: AL, channel: 电力成本与限电, direction: both, lag_days: 0}
+      - {symbol: SI, channel: 电力成本与限产, direction: both, lag_days: 0}
+    stage_rules:
+      escalate: [限电, 紧张, 上调电价, 停产]
+      ease: [缓解, 下调电价, 恢复供电, 保供]
+
+  # ── 金属 ──────────────────────────────────────────────────
+  - id: mine_supply
+    name: 矿山供给扰动
+    overseas: true
+    keywords: [铜矿, 镍矿, 锌矿, 铝土矿, 矿山停产, 罢工]
+    context_keywords: [品位下降, 供给扰动, 出口禁令]
+    search_queries: [铜矿 罢工, 镍矿 出口]
+    gdelt_query: '( copper OR nickel OR zinc ) ( mine OR strike OR disruption )'
+    variety_groups: [base_metals]
+    stage_rules:
+      escalate: [停产, 罢工, 禁令, 中断, 下调产量]
+      ease: [复产, 恢复, 解除禁令, 上调产量]
+
+  - id: new_energy_chain
+    name: 新能源产业链
+    keywords: [碳酸锂, 多晶硅, 光伏, 储能, 锂矿, 盐湖提锂]
+    context_keywords: [硅料, 锂盐, 装机量]
+    search_queries: [碳酸锂 供给, 多晶硅 光伏]
+    variety_groups: [new_energy]
+    stage_rules:
+      escalate: [扩产, 过剩, 价格战, 累库, 减产]
+      ease: [收储, 减产, 去库, 涨价, 需求超预期]
+
+  # ── 农产品 ────────────────────────────────────────────────
+  - id: ag_weather
+    name: 天气与农产品减产
+    keywords: [干旱, 洪涝, 霜冻, 拉尼娜, 厄尔尼诺, 台风]
+    context_keywords: [主产区, 减产, 播种, 收割]
+    search_queries: [干旱 大豆, 天气 白糖]
+    variety_groups: [oilseeds, grains, soft]
+    stage_rules:
+      escalate: [干旱, 洪涝, 霜冻, 减产, 受损]
+      ease: [降雨, 缓解, 丰产, 恢复]
+
+  - id: usda_report
+    name: USDA与农产品供需
+    overseas: true
+    keywords: [USDA, 供需报告, 种植面积, 大豆出口, 玉米出口]
+    context_keywords: [库存报告, 优良率]
+    search_queries: [USDA 报告, 大豆 出口]
+    variety_groups: [oilseeds, grains]
+    stage_rules:
+      escalate: [下调库存, 下调产量, 超预期, 干旱]
+      ease: [上调库存, 上调产量, 丰产, 不及预期]
+
+  - id: livestock_disease
+    name: 养殖与疫病
+    keywords: [非洲猪瘟, 能繁母猪, 生猪存栏, 禽流感]
+    context_keywords: [养殖利润, 出栏, 补栏]
+    search_queries: [生猪 存栏, 猪瘟 豆粕]
+    variety_groups: [grains, oilseeds]
+    stage_rules:
+      escalate: [疫情, 扑杀, 去产能, 存栏下降]
+      ease: [复产, 补栏, 存栏回升, 疫情缓解]
+
+  # ── 地缘与贸易 ────────────────────────────────────────────
+  - id: middle_east
+    name: 中东地缘与美伊冲突
+    overseas: true
+    keywords: [美伊, 伊朗, 霍尔木兹, 中东, 以色列, 也门, 胡塞, 波斯湾]
+    context_keywords: [空袭, 军事打击, 地缘冲突]
+    search_queries: [美伊 原油, 伊朗 制裁 原油, 霍尔木兹 海峡]
+    gdelt_query: '("Iran" OR "Hormuz" OR "Middle East") (oil OR crude OR tanker OR sanctions)'
+    variety_groups: [energy, petrochem, shipping, precious]
+    stage_rules:
+      escalate: [空袭, 袭击, 封锁, 升级, 军事打击, 开战, 战争, 退出谈判, 谈判破裂, 加码制裁]
+      ease: [停火, 和谈, 会谈, 缓和, 达成协议, 解除制裁, 休战, 斡旋, 降级]
+
+  - id: russia_ukraine
+    name: 俄乌冲突与制裁
+    overseas: true
+    keywords: [俄乌, 乌克兰局势, 俄罗斯制裁, 北溪]
+    context_keywords: [制裁, 停火, 谈判]
+    search_queries: [俄乌 能源, 俄罗斯 制裁 商品]
+    variety_groups: [energy, oilseeds, base_metals]
+    stage_rules:
+      escalate: [升级, 制裁, 袭击, 断供]
+      ease: [停火, 谈判, 缓和, 解除制裁]
+
+  - id: shipping_route
+    name: 航运通道与运价
+    keywords: [红海, 苏伊士运河, 巴拿马运河, 集运指数, 运价]
+    context_keywords: [绕行, 停航, 港口拥堵]
+    search_queries: [红海 航运, 集运 运价]
+    variety_groups: [shipping]
+    varieties:
+      - {symbol: FU, channel: 船燃需求与绕行, direction: both, lag_days: 1}
+      - {symbol: LU, channel: 船燃需求与绕行, direction: both, lag_days: 1}
+    stage_rules:
+      escalate: [袭击, 封锁, 绕行, 停航, 涨价]
+      ease: [复航, 恢复, 降价, 缓和]
+
+  - id: tariff_trade
+    name: 关税与贸易摩擦
+    overseas: true
+    keywords: [关税, 贸易摩擦, 反倾销, 出口管制, 贸易战]
+    context_keywords: [加征, 豁免, 双反]
+    search_queries: [关税 商品, 出口管制 金属]
+    variety_groups: [base_metals, oilseeds]
+    stage_rules:
+      escalate: [加征, 制裁, 限制, 调查, 禁令]
+      ease: [豁免, 取消, 缓和, 达成协议]

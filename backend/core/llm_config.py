@@ -7,12 +7,18 @@
 - Docker 模式（`docker compose up`）：
   `/app/data/config/llm_config.json`（/app/data 是命名卷 futures-data，容器重建不丢失）
 
-也可用环境变量 `LLM_CONFIG_PATH` 显式指定路径。
+也可用环境变量 `LLM_CONFIG_PATH` 显式指定路径（可为任意绝对路径，跨机器/跨系统部署时用它）。
 
 优先级：配置文件 > 环境变量（DASHSCOPE_API_KEY / BAILIAN_BASE_URL / LLM_MODEL）。
 配置文件不存在时，回退到环境变量并沿用其取值。
+
+安全约定：
+- 文件内含明文 API Key，对外接口只返回脱敏值（api_key_masked），不返回明文；
+- POSIX（Linux/macOS）下以 0600 权限落盘，仅进程属主可读；
+- 默认位置在 data/ 目录内，已被 .gitignore 忽略，不会进入代码仓库。
 """
 import json
+import os
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -112,14 +118,23 @@ class LLMConfigManager:
         return cfg
 
     def _persist_locked(self) -> None:
-        """落盘。异常向上抛，由路由层转成 HTTP 500。"""
+        """原子落盘，并收紧文件权限。异常向上抛，由路由层转成 HTTP 500。"""
+        tmp = self._path.with_name(f".{self._path.name}.{os.getpid()}.tmp")
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(
+            tmp.write_text(
                 json.dumps(self._cfg.model_dump(), ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
+            # 文件含明文密钥：POSIX 下仅属主可读（Windows 由目录 ACL 控制）
+            if os.name == "posix":
+                os.chmod(tmp, 0o600)
+            os.replace(tmp, self._path)
         except Exception as e:  # noqa: BLE001
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
             logger.error(f"写入 LLM 配置文件失败（{self._path}）：{e}")
             raise RuntimeError(f"写入 LLM 配置文件失败：{e}")
 
@@ -178,7 +193,7 @@ class LLMConfigManager:
         return (model or "").strip() or (self.get().model or "").strip() or DEFAULT_MODEL
 
     def public_dict(self) -> Dict[str, Any]:
-        """返回给前端的配置视图（含脱敏信息）。"""
+        """返回给前端的配置视图（只含脱敏密钥，明文永不下发）。"""
         cfg = self.get()
         updated_at = ""
         try:
@@ -189,7 +204,6 @@ class LLMConfigManager:
 
         return {
             "base_url": cfg.base_url,
-            "api_key": cfg.api_key,
             "api_key_masked": _mask(cfg.api_key),
             "model": cfg.model,
             "configured": bool(cfg.api_key.strip()),

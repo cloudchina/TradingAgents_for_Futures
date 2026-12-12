@@ -8,6 +8,7 @@ from core.llm_config import llm_config
 from services.cache_service import cache_service
 from services.commodity_service import commodity_service
 from services.scheduled_service import get_scheduled_runner
+from services.position_schedule import position_schedule_runner
 from services.word_service import word_report_service
 
 router = APIRouter(prefix="/api/system", tags=["系统状态"])
@@ -29,6 +30,9 @@ async def get_system_status() -> Dict[str, Any]:
         "cache_count": cache_service.get_cache_count(),
         "scheduler_running": runner.is_running() if runner else False,
         "scheduler_config": runner.config.model_dump() if runner else None,
+        # 趋势关键位置：独立定时刷新（默认每天 19:00）
+        "position_scheduler_running": position_schedule_runner.is_running(),
+        "position_schedule_time": position_schedule_runner.schedule_time,
         "supported_commodities": len(configured_symbols),
         "commodity_symbols": configured_symbols,
     }

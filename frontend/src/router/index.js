@@ -30,6 +30,18 @@ const routes = [
     meta: { title: '分析结果' },
   },
   {
+    path: '/position',
+    name: 'PositionView',
+    component: () => import('@/views/PositionView.vue'),
+    meta: { title: '趋势关键位置' },
+  },
+  {
+    path: '/events',
+    name: 'EventRadar',
+    component: () => import('@/views/EventRadar.vue'),
+    meta: { title: '事件雷达' },
+  },
+  {
     path: '/llm',
     name: 'LLMConfig',
     component: () => import('@/views/LLMConfig.vue'),

@@ -10,7 +10,7 @@
         <SystemStatus />
       </div>
     </el-header>
-    <el-container>
+    <el-container class="app-body">
       <el-aside width="220px" class="app-aside">
         <el-menu
           :default-active="activeMenu"
@@ -32,6 +32,21 @@
           <el-menu-item index="/results">
             <el-icon><Document /></el-icon>
             <span>分析结果</span>
+          </el-menu-item>
+          <el-menu-item index="/position">
+            <el-icon><Aim /></el-icon>
+            <span>趋势关键位置</span>
+          </el-menu-item>
+          <el-menu-item index="/events">
+            <el-badge
+              :value="unreadAlerts"
+              :hidden="!unreadAlerts"
+              :max="9"
+              class="menu-badge"
+            >
+              <el-icon><Bell /></el-icon>
+            </el-badge>
+            <span>事件雷达</span>
           </el-menu-item>
           <el-menu-item index="/llm">
             <el-icon><Cpu /></el-icon>
@@ -55,17 +70,69 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElNotification } from 'element-plus'
 import SystemStatus from '@/components/SystemStatus.vue'
+import { eventApi } from '@/api'
 
 const route = useRoute()
+const router = useRouter()
 const activeMenu = computed(() => route.path)
+
+const unreadAlerts = ref(0)
+const shownAlerts = new Set()
+let alertTimer = null
+
+async function pollAlerts() {
+  try {
+    const res = await eventApi.listAlerts({ unread: 1, limit: 10 })
+    unreadAlerts.value = res.unread || 0
+    const fresh = (res.alerts || []).filter((item) => !shownAlerts.has(item.id))
+    fresh.slice(0, 3).forEach((alert) => {
+      shownAlerts.add(alert.id)
+      const instance = ElNotification({
+        title: `事件冲击 ${alert.move_pct}%`,
+        message: `${alert.symbol} ${alert.symbol_name}：${alert.title}`,
+        type: 'warning',
+        duration: 0,
+        onClick: () => {
+          instance.close()
+          router.push('/events')
+        },
+        onClose: async () => {
+          try {
+            await eventApi.readAlerts({ ids: [alert.id] })
+            unreadAlerts.value = Math.max(0, unreadAlerts.value - 1)
+          } catch (e) {
+            // 标记已读失败不影响下次轮询
+          }
+        },
+      })
+    })
+  } catch (e) {
+    // 轮询失败忽略，下次继续
+  }
+}
+
+onMounted(() => {
+  pollAlerts()
+  alertTimer = setInterval(pollAlerts, 60000)
+})
+
+onBeforeUnmount(() => {
+  if (alertTimer) clearInterval(alertTimer)
+})
 </script>
 
 <style scoped>
 .app-container {
   height: 100vh;
+  overflow: hidden;
+}
+.app-body {
+  min-height: 0;
+  overflow: hidden;
 }
 .app-header {
   display: flex;
@@ -93,10 +160,19 @@ const activeMenu = computed(() => route.path)
 .app-aside {
   background: #f5f7fa;
   border-right: 1px solid #e4e7ed;
+  overflow-y: auto;
+}
+.menu-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 5px;
+}
+.menu-badge :deep(.el-icon) {
+  margin-right: 0;
 }
 .sidebar-menu {
   border-right: none;
-  height: 100%;
+  min-height: 100%;
 }
 .app-main {
   background: #f0f2f5;

@@ -107,4 +107,33 @@ export const scheduledApi = {
   stop: () => api.post('/scheduled/stop'),
 }
 
+// ====== 趋势关键位置 API ======
+// 判断 + 历史回测耗时较长，刷新走后台任务，前端轮询进度
+export const positionApi = {
+  getSnapshot: () => api.get('/position/snapshot'),
+  refresh: (params = {}) => api.post('/position/refresh', null, { params }),
+  getTask: (taskId) => api.get(`/position/tasks/${taskId}`),
+  getDetail: (symbol) => api.get(`/position/detail/${symbol}`),
+  // 图片走 <img src>，此处只负责拼地址
+  chartUrl: (symbol, version = '') =>
+    `/api/position/chart/${symbol}${version ? `?v=${encodeURIComponent(version)}` : ''}`,
+}
+
+// ====== 事件雷达 API ======
+// 采集与摘要生成都是后台任务，前端轮询 getTask
+export const eventApi = {
+  list: (params = {}) => api.get('/events', { params }),
+  topics: () => api.get('/events/topics'),
+  articles: (params = {}) => api.get('/events/articles', { params }),
+  stats: () => api.get('/events/stats'),
+  refresh: (params = {}) => api.post('/events/refresh', null, { params }),
+  enrich: (params = {}) => api.post('/events/enrich', null, { params }),
+  impact: (params = {}) => api.post('/events/impact', null, { params }),
+  impactStats: (params = {}) => api.get('/events/impact/stats', { params }),
+  checkIntraday: (params = {}) => api.post('/events/intraday/check', null, { params }),
+  listAlerts: (params = {}) => api.get('/events/alerts', { params }),
+  readAlerts: (data = {}) => api.post('/events/alerts/read', data),
+  getTask: (taskId) => api.get(`/events/tasks/${taskId}`),
+}
+
 export default api

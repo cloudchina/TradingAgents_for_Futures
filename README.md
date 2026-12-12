@@ -204,15 +204,22 @@ commodities:
 保存后后端会立即重建 LLM 客户端，**无需重启服务**；手动分析、多空辩论、定时分析都会使用新配置。
 分析配置页的「AI模型」默认为「跟随LLM配置」，如需单次任务单独指定模型可另行选择。
 
-配置持久化位置（两种部署模式均已支持）：
+配置持久化位置（路径可配置，跨机器/跨系统部署无需改代码）：
 
 | 部署模式 | 配置文件位置 |
 |----------|--------------|
-| 直接启动（`npm start`） | `backend/data/config/llm_config.json` |
+| 直接启动（`npm start`） | 由 `DATA_ROOT_DIR` 推导：`<DATA_ROOT_DIR>/../../config/llm_config.json`（默认即 `backend/data/config/llm_config.json`） |
 | Docker（`docker compose up`） | 容器内 `/app/data/config/llm_config.json`，落在 `futures-data` 命名卷中，容器重建/升级不丢失 |
+| Linux 裸机 / 自定义路径 | 设置环境变量 `LLM_CONFIG_PATH` 为绝对路径（如 `/var/lib/futures/llm_config.json`），优先级最高 |
 
-可用环境变量 `LLM_CONFIG_PATH` 覆盖配置文件路径；`LLM_MODEL` 指定默认模型。
-未保存过配置时，回退使用 `DASHSCOPE_API_KEY` / `BAILIAN_BASE_URL` / `LLM_MODEL`。
+`LLM_MODEL` 指定默认模型；未保存过配置时，回退使用 `DASHSCOPE_API_KEY` / `BAILIAN_BASE_URL` / `LLM_MODEL`。
+
+密钥保密约定：
+
+- 接口 `GET /api/llm/config` 只返回脱敏值（如 `sk-1****abcd`），明文 API Key 不会下发到浏览器，也不会写入日志；
+- POSIX（Linux/macOS）下配置文件以 `0600` 权限原子写入，仅服务进程属主可读；
+- 配置文件默认位于 `data/` 目录内，`.gitignore` 已忽略；`backend/.env` 同样不提交，只保留 `.env.example`；
+- 部署到 Linux 服务器推荐直接使用 Docker 模式：卷内路径固定，与宿主机目录结构无关，镜像内也不含密钥。
 
 ## 🔧 配置说明
 
@@ -223,7 +230,7 @@ commodities:
 | `DASHSCOPE_API_KEY` | 百炼 API 密钥（LLM 默认值，可被前端「LLM 配置」覆盖） | - |
 | `BAILIAN_BASE_URL` | 百炼 Base URL（同上） | 百炼兼容模式地址 |
 | `LLM_MODEL` | 默认模型名称 | `qwen-plus` |
-| `LLM_CONFIG_PATH` | LLM 运行时配置文件路径 | `<DATA_ROOT_DIR>/../config/llm_config.json` |
+| `LLM_CONFIG_PATH` | LLM 运行时配置文件路径（绝对路径，优先级最高） | `<DATA_ROOT_DIR>/../../config/llm_config.json` |
 | `SERPER_API_KEY` | Serper 搜索密钥（可选） | - |
 | `TIAN_API_KEY` | 天行 API Key（新闻检索，读**系统环境变量**，不写入代码库） | - |
 | `SMTP_HOST/PORT/USER/PASSWORD/FROM/TO` | SMTP 邮件配置（可选，用于定时分析 `auto_email`；写在 `backend/.env` 即可，无需系统环境变量） | - |

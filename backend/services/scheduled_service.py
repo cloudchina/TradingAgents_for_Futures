@@ -182,6 +182,14 @@ class ScheduledAnalysisRunner:
                 target_date=analysis_date,
             )
 
+        # 1.5) 趋势关键位置：当天快照已生成则直接复用，否则补跑一次（失败不阻塞分析）
+        try:
+            from services.position_service import position_service
+
+            position_service.ensure_today_snapshot(fetch=True)
+        except Exception as e:
+            logger.warning(f"[定时分析] 趋势关键位置快照准备失败（不阻塞分析）: {e}")
+
         # 2) 提交分析任务
         request = AnalysisRequest(
             commodities=self.config.commodities,

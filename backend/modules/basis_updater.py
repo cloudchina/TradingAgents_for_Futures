@@ -5,7 +5,6 @@
 基于最终修复版基差数据更新器的逻辑，支持增量更新
 """
 
-import akshare as ak
 import pandas as pd
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -16,6 +15,7 @@ from typing import Dict, List, Optional, Tuple
 from loguru import logger
 
 from modules.progress import ProgressReporter
+from modules.spot_snapshot import fetch_spot_snapshot
 
 class BasisDataUpdater(ProgressReporter):
     """基差数据更新器"""
@@ -159,8 +159,8 @@ class BasisDataUpdater(ProgressReporter):
         
         for attempt in range(retry_count):
             try:
-                # 获取数据
-                df = ak.futures_spot_price(date_str)
+                # 获取数据（经 spot_snapshot 包装：生意社新增非期货品种不再导致整表失败）
+                df = fetch_spot_snapshot(date_str)
                 
                 if df is None or df.empty:
                     logger.warning(f"{date_str}: 第{attempt+1}次尝试无数据返回")
