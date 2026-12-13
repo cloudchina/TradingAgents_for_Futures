@@ -13,7 +13,7 @@
         <el-card shadow="hover">
           <template #header><span>📌 事件节点</span></template>
           <div class="metric-value">{{ statsData.events || 0 }}</div>
-          <div class="metric-hint">按主题 + 日期聚合 · 窗口 {{ days }} 天</div>
+          <div class="metric-hint">近 5 个交易日 · 趋势延续保留</div>
         </el-card>
       </el-col>
       <el-col :span="6">
@@ -40,12 +40,6 @@
             <span class="update-time">事件 → 品种传导 · 阶段与强度</span>
           </div>
           <div class="header-actions">
-            <el-select v-model="days" style="width: 108px" @change="loadAll">
-              <el-option label="近 30 天" :value="30" />
-              <el-option label="近 90 天" :value="90" />
-              <el-option label="近 180 天" :value="180" />
-              <el-option label="近 365 天" :value="365" />
-            </el-select>
             <el-select
               v-model="topicFilter"
               placeholder="主题"
@@ -149,7 +143,7 @@
 
         <el-table-column
           label="强度"
-          width="118"
+          width="150"
           sortable
           :sort-by="(row) => row.move_pct || 0"
         >
@@ -157,12 +151,15 @@
             <div
               v-if="row.strength > 0"
               class="strength-cell"
-              :title="`事件后 ${row.strength_days || 1} 个交易日最大波动 ${row.move_pct}%`"
+              :title="`事件后 ${row.strength_days || 1} 个交易日最大波动 ${row.move_pct}%${row.driver_symbol ? '，由 ' + row.driver_symbol + ' ' + (row.driver_name || '') + ' 驱动' : ''}`"
             >
               <span class="strength">
                 <i v-for="n in 5" :key="n" :class="['dot', { on: n <= row.strength }]" />
               </span>
               <span class="move-pct">{{ row.move_pct }}%</span>
+              <span v-if="row.driver_symbol" class="driver-symbol">
+                {{ row.driver_symbol }}
+              </span>
             </div>
             <el-tooltip v-else content="事件后交易日不足或行情缺失，暂无法评估强度">
               <el-tag size="small" type="info" effect="plain">待观察</el-tag>
@@ -172,7 +169,17 @@
 
         <el-table-column label="事件" min-width="330">
           <template #default="{ row }">
-            <div class="event-title">{{ row.title }}</div>
+            <div class="event-title">
+              {{ row.title }}
+              <el-tooltip
+                v-if="row.retained"
+                :content="row.retain_reason || '核心品种仍处于趋势加速/平稳阶段'"
+              >
+                <el-tag size="small" type="warning" effect="plain" class="retained-tag">
+                  趋势延续
+                </el-tag>
+              </el-tooltip>
+            </div>
             <div v-if="row.summary" class="event-summary">{{ row.summary }}</div>
           </template>
         </el-table-column>
@@ -227,6 +234,10 @@
       </el-table>
 
       <div v-if="events.length" class="table-foot">
+        列表默认只展示最近 5 个交易日；若事件核心品种当前处于趋势加速（1a）或趋势平稳（1b）
+        阶段，该事件会继续保留并标记「趋势延续」。
+        强度取事件后 1 个交易日（海外事件考虑时差取 2 个）波动最大的映射品种，初始以主题配置首位
+        为核心，其它品种波动更大时自动替换，强度列标签即实际驱动品种。
         阶段按事件文本中的升级 / 缓和词频判定；强度按事件后 1 个交易日（海外事件考虑时差取 2 个）
         核心品种的最大波动分档（≥5% 为最高，≥3% / ≥2% / ≥1% 依次递减）。
         影响起始交易日按发布时间判定：15:00 前（含开盘前与盘中）算当日，15:00 后顺延至下一交易日；
@@ -309,6 +320,9 @@
             <span class="muted panel-hint">
               <template v-if="currentEvent.move_pct">
                 冲击 {{ currentEvent.strength_days || 1 }} 日最大波动 {{ currentEvent.move_pct }}%
+                <template v-if="currentEvent.driver_symbol">
+                  （{{ currentEvent.driver_symbol }} {{ currentEvent.driver_name }} 驱动）
+                </template>
                 · 发布 {{ (currentEvent.first_published_at || '').slice(5, 16) || '—' }}
                 · 入场 {{ currentEvent.impact_date }}
               </template>
@@ -322,10 +336,13 @@
             border
             max-height="320"
           >
-            <el-table-column label="品种" width="122">
+            <el-table-column label="品种" width="140">
               <template #default="{ row }">
                 <b>{{ row.symbol }}</b>
                 <span class="muted"> {{ row.name }}</span>
+                <el-tag v-if="row.driver" size="small" type="warning" effect="plain">
+                  驱动
+                </el-tag>
               </template>
             </el-table-column>
             <el-table-column label="首日" width="82">
@@ -518,7 +535,7 @@ const drawerTitle = computed(() =>
 async function loadAll() {
   loading.value = true
   try {
-    const params = { days: days.value, limit: 100 }
+    const params = { limit: 100 }
     if (topicFilter.value) params.topic = topicFilter.value
     if (symbolFilter.value) params.symbol = symbolFilter.value
     if (keyword.value.trim()) params.q = keyword.value.trim()
@@ -609,7 +626,7 @@ async function openDetail(row) {
   impactStatsLoading.value = true
   try {
     const [timelineRes, statsRes] = await Promise.all([
-      eventApi.list({ topic: row.topic_id, days: 180, limit: 40 }),
+      eventApi.list({ topic: row.topic_id, days: 180, limit: 40, recent_only: false }),
       eventApi.impactStats({ topic: row.topic_id, days: 365 }),
     ])
     timeline.value = timelineRes.events || []
@@ -763,6 +780,21 @@ onBeforeUnmount(() => {
   font-weight: 500;
   color: #303133;
   line-height: 1.45;
+}
+.retained-tag {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.driver-tag {
+  margin-left: 4px;
+}
+.driver-symbol {
+  margin-left: 4px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: #b88230;
+  background: #fdf6ec;
+  border-radius: 3px;
 }
 .event-summary {
   margin-top: 4px;

@@ -14,15 +14,15 @@
 #   国内事件：事件后 1 个交易日的最大波动
 #   海外事件：考虑时差，最多 2 个交易日（topic.overseas=true 或命中 overseas_keywords）
 # aggregation:
-#   core   = 取主题配置里的第一个品种（核心品种，如原油/螺纹）定档（默认，区分度最好）
-#   max    = 任一映射品种达到阈值即计入
-#   median = 取映射品种的中位数，衡量事件波及广度
+#   dynamic = 以配置首位品种为初始核心，其它映射品种波动更大时自动替换（默认）
+#   max     = 任一映射品种达到阈值即计入（与 dynamic 一致，保留兼容）
+#   median  = 取映射品种的中位数，衡量事件波及广度
 impact:
   window: 5                 # 事件研究法的观察窗口（用于区间累计、波动率对比）
   domestic_days: 1          # 国内事件冲击窗口
   overseas_days: 2          # 海外事件冲击窗口
   intraday_threshold: 5.0   # 盘中（未收盘）波动达到该百分比即提升强度并弹窗提醒
-  aggregation: core
+  aggregation: dynamic
   levels:
     - {move: 5.0, level: 5}
     - {move: 3.0, level: 4}

@@ -680,8 +680,8 @@ class EventService:
             condition = "event_date >= ?" + ("" if refresh else " AND move_pct = 0")
             events = conn.execute(
                 f"SELECT id, topic_id, event_date, lead_source, first_published_at, "
-                f"strength_days, intraday_move_pct, intraday_date FROM events "
-                f"WHERE {condition} ORDER BY event_date DESC",
+                f"strength_days, intraday_move_pct, intraday_date, intraday_symbol "
+                f"FROM events WHERE {condition} ORDER BY event_date DESC",
                 (cutoff,),
             ).fetchall()
             total = len(events)
@@ -699,7 +699,7 @@ class EventService:
                 )
                 reaction_days = max(1, int(event["strength_days"] or 1))
                 conn.execute("DELETE FROM event_impact WHERE event_id = ?", (event["id"],))
-                complete_moves: List[Tuple[float, int]] = []
+                complete_moves: List[Tuple[float, int, str]] = []
                 entry_date = ""
 
                 for order, variety in enumerate(topic.get("varieties") or []):
@@ -747,29 +747,33 @@ class EventService:
                     )
                     if result["reaction_complete"]:
                         # 强度口径：事件后 1 个交易日（海外 2 个）的最大单日波动
-                        complete_moves.append((result["reaction_move"], order))
+                        complete_moves.append(
+                            (result["reaction_move"], order, result["symbol"])
+                        )
                     if not entry_date:
                         entry_date = result["entry_date"]
 
                 has_complete = bool(complete_moves)
                 intraday_move = float(event["intraday_move_pct"] or 0)
                 intraday_date = str(event["intraday_date"] or "")
+                driver = ""
                 if has_complete:
                     if aggregation == "median":
-                        move_value = statistics.median([m for m, _ in complete_moves])
-                    elif aggregation == "core":
-                        # 核心品种 = 配置里排在第一位的品种（原油 / 螺纹），缺失时退到次位
-                        core_order = min(order for _, order in complete_moves)
-                        move_value = max(
-                            m for m, order in complete_moves if order == core_order
+                        move_value = statistics.median(
+                            [m for m, _, _ in complete_moves]
                         )
                     else:
-                        move_value = max(m for m, _ in complete_moves)
+                        # 动态核心：以配置首位品种为初始值，其它品种波动更大时自动替换
+                        driver_move, _, driver = max(
+                            complete_moves, key=lambda item: (item[0], -item[1])
+                        )
+                        move_value = driver_move
                     # 盘中已触发过更大波动时，以盘中幅度为准（收盘回吐不应降低强度）
                     mode = "close"
                     if intraday_date and intraday_date == entry_date and intraday_move / 100 > move_value:
                         move_value = intraday_move / 100
                         mode = "intraday"
+                        driver = str(event["intraday_symbol"] or driver)
                     strength = self._level(move_value * 100, levels)
                     new_move_pct = round(move_value * 100, 2)
                 else:
@@ -777,16 +781,29 @@ class EventService:
                     move_value = intraday_move / 100 if intraday_move else 0.0
                     strength = self._level(intraday_move, levels) if intraday_move else 0
                     mode = "intraday" if intraday_move else "close"
+                    driver = str(event["intraday_symbol"] or "") if intraday_move else ""
                     new_move_pct = round(intraday_move, 2)
                     entry_date = intraday_date or entry_date
 
+                # 旧提醒未记录盘中驱动品种时，从提醒表回填
+                if not driver and mode == "intraday" and intraday_date:
+                    alert = conn.execute(
+                        "SELECT symbol FROM event_alerts WHERE event_id = ? "
+                        "AND alert_date = ? ORDER BY id DESC LIMIT 1",
+                        (event["id"], intraday_date),
+                    ).fetchone()
+                    if alert:
+                        driver = str(alert["symbol"] or "")
+
                 conn.execute(
                     "UPDATE events SET move_pct = ?, strength = ?, strength_mode = ?, "
-                    "impact_date = ?, impact_window = ?, updated_at = ? WHERE id = ?",
+                    "driver_symbol = ?, impact_date = ?, impact_window = ?, "
+                    "updated_at = ? WHERE id = ?",
                     (
                         new_move_pct,
                         strength,
                         mode,
+                        driver,
                         entry_date,
                         window,
                         _now(),
@@ -896,6 +913,74 @@ class EventService:
         if trade_calendar.is_trading_day(event_date):
             return event_date
         return trade_calendar.trading_days_after(event_date, 1) or event_date
+
+    # 事件雷达默认只展示最近 5 个交易日；趋势仍在延续的老事件保留
+    RECENT_TRADING_DAYS = 5
+    TREND_RETAIN_PATTERNS = ("_1A", "_1B")  # 趋势关键位置：1a 加速 / 1b 平稳
+
+    @classmethod
+    def _recent_trading_cutoff(cls, days: int = RECENT_TRADING_DAYS) -> str:
+        """最近 N 个交易日的起始日期（含当天，若当天是交易日）。"""
+        cursor = date.today()
+        remaining = max(1, int(days))
+        while True:
+            if trade_calendar.is_trading_day(cursor.isoformat()):
+                remaining -= 1
+            if remaining <= 0:
+                return cursor.isoformat()
+            cursor -= timedelta(days=1)
+
+    @classmethod
+    def _retained_events(
+        cls, conn, before: str, since: str = "1970-01-01"
+    ) -> Dict[int, str]:
+        """老事件保留判定：核心品种当前处于趋势加速（1a）或平稳（1b）阶段。"""
+        try:
+            from services.position_service import position_service
+
+            snapshot = position_service.get_snapshot() or {}
+        except Exception as e:
+            logger.warning(f"读取趋势关键位置快照失败，事件列表按交易日截断: {e}")
+            return {}
+
+        generated = str(snapshot.get("generated_at") or "")[:10]
+        if generated:
+            try:
+                if (date.today() - date.fromisoformat(generated)).days > 10:
+                    return {}
+            except ValueError:
+                pass
+
+        items = {
+            str(item.get("symbol") or "").upper(): item
+            for item in (snapshot.get("items") or [])
+        }
+        if not items:
+            return {}
+
+        rows = conn.execute(
+            """
+            SELECT e.id, e.event_date, e.driver_symbol,
+                   (SELECT symbol FROM event_variety WHERE event_id = e.id
+                    ORDER BY rowid LIMIT 1) AS core_symbol
+            FROM events e
+            WHERE e.event_date < ? AND e.event_date >= ?
+            """,
+            (before, since),
+        ).fetchall()
+
+        retained: Dict[int, str] = {}
+        for row in rows:
+            symbol = str(row["driver_symbol"] or row["core_symbol"] or "").upper()
+            item = items.get(symbol)
+            if not item:
+                continue
+            code = str(item.get("position_code") or "")
+            if any(pattern in code for pattern in cls.TREND_RETAIN_PATTERNS):
+                retained[row["id"]] = (
+                    f"{symbol} {item.get('position_name') or ''}".strip()
+                )
+        return retained
 
     @staticmethod
     def _fetch_intraday_quote(symbol: str) -> Optional[Dict]:
@@ -1038,10 +1123,10 @@ class EventService:
                     UPDATE events SET strength = MAX(strength, ?),
                         strength_mode = 'intraday',
                         intraday_move_pct = MAX(intraday_move_pct, ?),
-                        intraday_date = ?, alerted_at = ?
+                        intraday_date = ?, intraday_symbol = ?, alerted_at = ?
                     WHERE id = ?
                     """,
-                    (level, move_pct, session_date, _now(), event["id"]),
+                    (level, move_pct, session_date, best["symbol"], _now(), event["id"]),
                 )
                 cursor = conn.execute(
                     """
@@ -1193,14 +1278,40 @@ class EventService:
         query: Optional[str] = None,
         topic: Optional[str] = None,
         limit: int = 50,
+        recent_only: bool = True,
     ) -> Dict:
-        """事件检索：按时间窗 + 品种 + 关键词 + 主题组合过滤，返回事件及来源链接。"""
+        """事件检索：按时间窗 + 品种 + 关键词 + 主题组合过滤，返回事件及来源链接。
+
+        recent_only=True 时只展示最近 5 个交易日的事件；核心品种仍处于趋势加速（1a）
+        或平稳（1b）阶段的老事件会继续保留，并标记 retained / retain_reason。
+        """
         days = max(1, min(int(days), 3650))
         limit = max(1, min(int(limit), 200))
         cutoff = (date.today() - timedelta(days=days - 1)).isoformat()
+        if recent_only:
+            # 趋势延续保留需要回看全历史，不受时间窗限制
+            cutoff = "1970-01-01"
+        retain_map: Dict[int, str] = {}
+        recent_cutoff: Optional[str] = None
+        if recent_only:
+            recent_cutoff = self._recent_trading_cutoff()
+            conn = self.hub.connect()
+            try:
+                retain_map = self._retained_events(conn, recent_cutoff, cutoff)
+            finally:
+                conn.close()
 
         where = ["event_date >= ?"]
         params: List = [cutoff]
+
+        if recent_only:
+            if retain_map:
+                placeholders = ",".join("?" * len(retain_map))
+                where.append(f"(event_date >= ? OR id IN ({placeholders}))")
+                params.extend([recent_cutoff, *retain_map.keys()])
+            else:
+                where.append("event_date >= ?")
+                params.append(recent_cutoff)
 
         if topic:
             where.append("topic_id = ?")
@@ -1229,7 +1340,7 @@ class EventService:
         sql = (
             "SELECT id, topic_id, topic_name, event_date, title, stage, "
             "article_count, lead_url, lead_source, first_published_at, "
-            "strength, strength_rule, strength_days, "
+            "strength, strength_rule, strength_days, driver_symbol, "
             "origin, move_pct, impact_date, impact_window, summary, key_points, "
             "summary_source, updated_at FROM events WHERE "
             + " AND ".join(where)
@@ -1298,6 +1409,9 @@ class EventService:
                     "strength": row["strength"],
                     "strength_rule": row["strength_rule"],
                     "strength_days": row["strength_days"],
+                    "driver_symbol": row["driver_symbol"],
+                    "driver_name": self.symbol_name(row["driver_symbol"])
+                    if row["driver_symbol"] else "",
                     "origin": row["origin"],
                     "move_pct": row["move_pct"],
                     "impact_date": row["impact_date"],
@@ -1306,6 +1420,8 @@ class EventService:
                     "key_points": _load_points(row["key_points"]),
                     "summary_source": row["summary_source"],
                     "updated_at": row["updated_at"],
+                    "retained": row["id"] in retain_map,
+                    "retain_reason": retain_map.get(row["id"], ""),
                     "impacts": [
                         {
                             "symbol": i["symbol"],
@@ -1321,6 +1437,7 @@ class EventService:
                             "direction": i["direction"],
                             "direction_hit": i["direction_hit"],
                             "window": i["window"],
+                            "driver": i["symbol"] == row["driver_symbol"],
                         }
                         for i in impacts
                     ],
@@ -1341,6 +1458,9 @@ class EventService:
 
         return {
             "days": days,
+            "recent_only": recent_only,
+            "recent_cutoff": recent_cutoff,
+            "retained_count": len(retain_map),
             "symbol": symbol.upper() if symbol else None,
             "query": query,
             "count": len(events),
@@ -1394,16 +1514,31 @@ class EventService:
                 "MAX(published_at) AS last_at FROM articles GROUP BY source"
             ).fetchall()
             event_rows = conn.execute(
-                "SELECT topic_id, topic_name, COUNT(*) AS c FROM events GROUP BY topic_id"
+                "SELECT id, topic_id, topic_name, event_date FROM events"
             ).fetchall()
             total_articles = conn.execute("SELECT COUNT(*) AS c FROM articles").fetchone()["c"]
-            total_events = conn.execute("SELECT COUNT(*) AS c FROM events").fetchone()["c"]
+            # 与列表口径一致：近 5 个交易日 + 趋势延续保留
+            recent_cutoff = self._recent_trading_cutoff()
+            retain_map = self._retained_events(conn, recent_cutoff)
+            visible_events = [
+                row for row in event_rows
+                if row["event_date"] >= recent_cutoff or row["id"] in retain_map
+            ]
+            by_topic: Dict[str, Dict] = {}
+            for row in visible_events:
+                bucket = by_topic.setdefault(
+                    row["topic_id"], {"name": row["topic_name"], "events": 0}
+                )
+                bucket["events"] += 1
         finally:
             conn.close()
         return {
             "db": str(self.hub.db_path()),
             "articles": total_articles,
-            "events": total_events,
+            "events": len(visible_events),
+            "events_total": len(event_rows),
+            "recent_cutoff": recent_cutoff,
+            "retained_count": len(retain_map),
             "by_source": {
                 r["source"]: {
                     "count": r["c"],
@@ -1412,10 +1547,7 @@ class EventService:
                 }
                 for r in article_rows
             },
-            "by_topic": {
-                r["topic_id"]: {"name": r["topic_name"], "events": r["c"]}
-                for r in event_rows
-            },
+            "by_topic": by_topic,
             "topics": [
                 {
                     "id": t["id"],

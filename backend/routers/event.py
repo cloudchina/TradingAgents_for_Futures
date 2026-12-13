@@ -21,11 +21,13 @@ async def list_events(
     q: Optional[str] = Query(None, description="关键词，命中主题或全文检索"),
     topic: Optional[str] = Query(None, description="主题 id，如 middle_east"),
     limit: int = Query(50, ge=1, le=200, description="返回事件数上限"),
+    recent_only: bool = Query(True, description="只展示近 5 个交易日（趋势延续事件保留）"),
 ) -> Dict[str, Any]:
     """事件时间线：按日期倒序返回事件节点、阶段、涉及品种与来源链接。"""
     try:
         return event_service.search_events(
-            days=days, symbol=symbol, query=q, topic=topic, limit=limit
+            days=days, symbol=symbol, query=q, topic=topic, limit=limit,
+            recent_only=recent_only,
         )
     except Exception as e:
         logger.exception(f"事件检索失败: {e}")
