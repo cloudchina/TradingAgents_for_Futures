@@ -70,7 +70,7 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.error(f"  复盘回填调度启动失败（不阻塞启动）: {e}")
 
-    # 【趋势关键位置】独立 daemon 线程，默认每日 19:00 刷新日K/60分钟K 位置判断
+    # 【趋势关键位置】独立 daemon 线程，默认每日 19:30 刷新日K/60分钟K 位置判断
     # 与 AI 定时分析解耦：位置判断失败不影响分析，分析前只需复用当天快照
     if settings.POSITION_SCHEDULE_ENABLED:
         try:
@@ -80,6 +80,30 @@ async def lifespan(app: FastAPI):
             logger.info(f"  趋势关键位置定时刷新已启动: 每天 {position_schedule_runner.schedule_time}")
         except Exception as e:
             logger.error(f"  趋势关键位置定时刷新启动失败（不阻塞启动）: {e}")
+
+    # 【数据更新】独立 daemon 线程，默认每日 19:00 逐模块串行增量（只补缺失日期）
+    if settings.DATA_UPDATE_SCHEDULE_ENABLED:
+        try:
+            from services.data_update_scheduler import data_update_schedule_runner
+
+            data_update_schedule_runner.start()
+            logger.info(
+                f"  数据更新定时任务已启动: 每天 {data_update_schedule_runner.schedule_time}（增量）"
+            )
+        except Exception as e:
+            logger.error(f"  数据更新定时任务启动失败（不阻塞启动）: {e}")
+
+    # 【事件雷达】独立 daemon 线程，默认每 60 分钟（整点）抓取最新新闻并重建事件
+    if settings.EVENT_NEWS_SCHEDULE_ENABLED:
+        try:
+            from services.event_news_scheduler import event_news_runner
+
+            event_news_runner.start()
+            logger.info(
+                f"  事件雷达新闻采集已启动: 每 {event_news_runner.interval_minutes} 分钟"
+            )
+        except Exception as e:
+            logger.error(f"  事件雷达新闻采集启动失败（不阻塞启动）: {e}")
 
     # 【新闻事件库】建库 + FTS 索引；失败不阻塞启动，接口调用时会按需重试
     try:

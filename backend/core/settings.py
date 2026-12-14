@@ -54,9 +54,31 @@ class Settings(BaseSettings):
     POSITION_SCHEDULE_ENABLED: bool = Field(
         default=True, description="启动时自动拉起趋势关键位置定时刷新"
     )
-    # 19:00：当日日K已落盘（夜盘属于下一交易日），早于定时分析，便于分析前复用快照
+    # 19:30：数据更新（19:00）先跑，位置刷新随后进行，避免同时打满 akshare 限速
     POSITION_SCHEDULE_TIME: str = Field(
-        default="19:00", description="趋势关键位置每日刷新时间 HH:MM"
+        default="19:30", description="趋势关键位置每日刷新时间 HH:MM"
+    )
+
+    # 每日数据更新：19:00 逐模块串行增量（只补缺失日期），与位置刷新、AI 分析错峰
+    DATA_UPDATE_SCHEDULE_ENABLED: bool = Field(
+        default=True, description="启动时自动拉起每日数据更新调度"
+    )
+    DATA_UPDATE_SCHEDULE_TIME: str = Field(
+        default="19:00", description="数据更新每日触发时间 HH:MM"
+    )
+
+    # 事件雷达新闻采集：整点抓取最新新闻并重建事件
+    EVENT_NEWS_SCHEDULE_ENABLED: bool = Field(
+        default=True, description="启动时自动拉起事件雷达新闻采集调度"
+    )
+    EVENT_NEWS_INTERVAL_MINUTES: int = Field(
+        default=60, description="新闻采集间隔（分钟，按整点对齐）"
+    )
+    EVENT_NEWS_DAYS: int = Field(
+        default=2, description="每次采集回溯天数（重复数据由新闻库去重）"
+    )
+    EVENT_NEWS_SOURCES: str = Field(
+        default="cctv,wscn,flash,gdelt", description="采集数据源，逗号分隔"
     )
 
     # 事件盘中提醒：日盘/夜盘每 N 分钟检查一次映射品种波动，超阈值提升事件强度并提醒

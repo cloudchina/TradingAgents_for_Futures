@@ -9,6 +9,8 @@ from services.cache_service import cache_service
 from services.commodity_service import commodity_service
 from services.scheduled_service import get_scheduled_runner
 from services.position_schedule import position_schedule_runner
+from services.data_update_scheduler import data_update_schedule_runner
+from services.event_news_scheduler import event_news_runner
 from services.word_service import word_report_service
 
 router = APIRouter(prefix="/api/system", tags=["系统状态"])
@@ -30,9 +32,15 @@ async def get_system_status() -> Dict[str, Any]:
         "cache_count": cache_service.get_cache_count(),
         "scheduler_running": runner.is_running() if runner else False,
         "scheduler_config": runner.config.model_dump() if runner else None,
-        # 趋势关键位置：独立定时刷新（默认每天 19:00）
+        # 趋势关键位置：独立定时刷新（默认每天 19:30）
         "position_scheduler_running": position_schedule_runner.is_running(),
         "position_schedule_time": position_schedule_runner.schedule_time,
+        # 数据更新：每日增量（默认 19:00）
+        "data_update_scheduler_running": data_update_schedule_runner.is_running(),
+        "data_update_schedule_time": data_update_schedule_runner.schedule_time,
+        # 事件雷达：新闻采集（默认每 60 分钟）
+        "event_news_scheduler_running": event_news_runner.is_running(),
+        "event_news_interval_minutes": event_news_runner.interval_minutes,
         "supported_commodities": len(configured_symbols),
         "commodity_symbols": configured_symbols,
     }

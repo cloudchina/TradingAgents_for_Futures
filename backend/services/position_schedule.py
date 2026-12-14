@@ -1,9 +1,9 @@
-"""趋势关键位置定时刷新（默认每日 19:00）
+"""趋势关键位置定时刷新（默认每日 19:30）
 
 为什么独立成线程而不是并进 AI 定时分析：
 - 位置判断只依赖 akshare 日K/60分钟K，耗时约 2~3 分钟；AI 分析链路长、失败点多，
   两者耦合会出现「分析失败 → 位置页当天也不更新」；
-- 19:00 前后当日日K已落盘（夜盘属于下一交易日），此时刷新最贴近「收盘后看位置」；
+- 19:30 前数据更新（默认 19:00）已跑完，避开同时占用 akshare，也仍在分析前完成；
 - 页面可独立于分析打开，快照独立落盘，分析侧只需复用当天快照。
 
 与 ScheduledBackfillRunner 同构：daemon 线程 + Event 分段等待，不依赖 schedule 库。
@@ -58,8 +58,8 @@ class ScheduledPositionRunner:
             try:
                 hour, minute = (int(x) for x in str(self.schedule_time).split(":"))
             except Exception:
-                logger.error(f"趋势关键位置刷新时间配置非法: {self.schedule_time}，按 19:00 处理")
-                hour, minute = 19, 0
+                logger.error(f"趋势关键位置刷新时间配置非法: {self.schedule_time}，按 19:30 处理")
+                hour, minute = 19, 30
 
             target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             if now >= target:
