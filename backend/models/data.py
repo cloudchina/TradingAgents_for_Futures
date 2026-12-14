@@ -42,6 +42,8 @@ class UpdateResult(BaseModel):
     status: str = "success"
     message: str = ""
     details: str = ""
+    # 结构化失败品种，供"一键重试"按（模块, 品种）粒度回放
+    failed_symbols: List[str] = Field(default_factory=list)
 
 
 class WordReportRequest(BaseModel):

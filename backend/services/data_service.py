@@ -303,6 +303,7 @@ class DataManagerService:
                         message=f"{config['display_name']}更新完成（有失败）",
                         details=f"成功: {updated}, 失败: {failed}, 跳过: {skipped}, 新增记录: {total_new}"
                                 + (f", 错误: {'; '.join(errors[:3])}" if errors else ""),
+                        failed_symbols=sorted(set(result.get("failed_varieties", []) or [])),
                     )
                 else:
                     return UpdateResult(

@@ -90,34 +90,42 @@ class DataTaskService:
         resume: bool = True,
         force: bool = False,
         retries: int = 2,
+        symbols_by_module: Optional[Dict[str, List[str]]] = None,
     ) -> tuple[dict, bool]:
         """【三评 G】全品种批量更新：按品种并发 + 断点续传 + 失败重试。
 
         与 submit_update 的差异：单品种 update_to_date 是串行遍历，59 品种要跑几小时；
         本方法按品种维度并发（默认 6 路），已成功的品种自动跳过，失败的集中重试。
+
+        Args:
+            symbols_by_module: 失败重试场景下按模块指定各自的品种清单，
+                只回放失败模块 × 失败品种，不动其它模块。
         """
         with self._lock:
             active_task = self._get_active_unlocked()
             if active_task is not None:
                 return active_task, True
+            if symbols_by_module is not None:
+                variety_count = len({s for syms in symbols_by_module.values() for s in syms})
+            else:
+                variety_count = len(varieties) if varieties else None
             task = self._new_task(
                 kind="bulk_update",
                 module_key=",".join(module_keys),
                 module_name="批量更新(" + ",".join(MODULE_CONFIG.get(m, {}).get("display_name", m)
                                                    for m in module_keys) + ")",
                 target_date=target_date or _now()[:10],
-                variety_count=len(varieties) if varieties else None,
+                variety_count=variety_count,
             )
             task["modules"] = list(module_keys)
             task["max_workers"] = max_workers
-            task["failed_symbols"] = []
             self._tasks[task["task_id"]] = task
             self._active = task["task_id"]
             self._prune_unlocked()
         threading.Thread(
             target=self._execute_bulk,
             args=(task["task_id"], module_keys, varieties, target_date,
-                  max_workers, resume, force, retries),
+                  max_workers, resume, force, retries, symbols_by_module),
             daemon=True,
             name="data-bulk-update",
         ).start()
@@ -184,6 +192,9 @@ class DataTaskService:
             "current": "",
             "message": "",
             "details": "",
+            # 失败明细：failed_details 保留模块维度，failed_symbols 为扁平品种清单
+            "failed_symbols": [],
+            "failed_details": [],
             "submitted_at": _now(),
             "finished_at": None,
         }
@@ -210,7 +221,7 @@ class DataTaskService:
             task["done"] = int(done)
             task["total"] = int(total)
             task["current"] = str(current)
-            task["percent"] = round(done / total * 100) if total else None
+            task["percent"] = min(100, round(done / total * 100)) if total else None
 
         return _cb
 
@@ -232,7 +243,15 @@ class DataTaskService:
                 varieties=varieties,
                 progress_cb=self._progress_fn(task),
             )
-            task["status"] = getattr(result, "status", "success")
+            status = getattr(result, "status", "success")
+            failed_symbols = list(getattr(result, "failed_symbols", []) or [])
+            task["failed_symbols"] = failed_symbols
+            if failed_symbols:
+                task["failed_details"] = [{"module": module_key, "symbols": failed_symbols}]
+            # 归一化：UpdateResult 用 error 表示失败，前端终止条件认 partial/failed
+            if status == "error":
+                status = "partial" if failed_symbols else "failed"
+            task["status"] = status
             task["message"] = getattr(result, "message", "")
             task["details"] = getattr(result, "details", "") or ""
             if task["status"] != "success":
@@ -257,6 +276,7 @@ class DataTaskService:
         resume: bool,
         force: bool,
         retries: int,
+        symbols_by_module: Optional[Dict[str, List[str]]] = None,
     ) -> None:
         """批量更新执行体（在后台线程中运行）。"""
         task = self._tasks.get(task_id)
@@ -274,9 +294,11 @@ class DataTaskService:
                 force=force,
                 retries=retries,
                 progress_cb=cb,
+                symbols_by_module=symbols_by_module,
             )
             failed = result.get("failed_symbols", [])
             task["failed_symbols"] = failed
+            task["failed_details"] = result.get("failed_details", [])
             task["status"] = "success" if not failed else "partial"
             ok = sum(len(m.get("updated", [])) for m in result["modules"].values())
             skip = sum(len(m.get("skipped", [])) for m in result["modules"].values())

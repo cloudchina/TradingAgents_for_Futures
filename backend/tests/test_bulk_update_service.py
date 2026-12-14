@@ -94,7 +94,10 @@ def test_resume_disabled_runs_all(svc: BulkUpdateService, tmp_path: Path):
 def test_retry_then_failed_symbols(tmp_path: Path):
     """失败品种：1 次首发 + retries 次重试，仍失败进 failed_symbols。"""
     fake = FakeDataService(fail_for=["J"])
-    svc = BulkUpdateService(data_svc=fake, data_root=tmp_path, module_config=MODULES)
+    # retry_backoff=() 关闭退避 sleep，避免测试等 11s
+    svc = BulkUpdateService(
+        data_svc=fake, data_root=tmp_path, module_config=MODULES, retry_backoff=()
+    )
     res = svc.run_bulk("inventory", symbols=["J", "JM"], retries=2)
     assert res["failed_symbols"] == ["J"]
     assert res["updated"] == ["JM"]
@@ -159,3 +162,33 @@ def test_run_modules_aggregates(tmp_path: Path):
     assert set(res["modules"]) == {"inventory"}
     assert res["failed_symbols"] == ["J"]
     assert res["status"] == "partial"
+
+
+def test_run_modules_failed_details_keep_module(tmp_path: Path):
+    """失败明细保留模块维度，重试才能只回放失败的模块 × 品种。"""
+    modules = dict(MODULES)
+    modules["positioning"] = {"subdir": "positioning", "data_file": "positioning.csv"}
+    fake = FakeDataService(fail_for=["J"], delay=0)
+    svc = BulkUpdateService(data_svc=fake, data_root=tmp_path, module_config=modules)
+    res = svc.run_modules(["inventory", "positioning"], symbols=["J", "JM"], retries=0)
+    assert res["failed_details"] == [
+        {"module": "inventory", "symbols": ["J"]},
+        {"module": "positioning", "symbols": ["J"]},
+    ]
+
+
+def test_symbols_by_module_limits_retry_scope(tmp_path: Path):
+    """按模块重试：只跑失败模块的失败品种，已成功模块不再回放。"""
+    modules = dict(MODULES)
+    modules["positioning"] = {"subdir": "positioning", "data_file": "positioning.csv"}
+    fake = FakeDataService(delay=0)
+    svc = BulkUpdateService(data_svc=fake, data_root=tmp_path, module_config=modules)
+    res = svc.run_modules(
+        ["inventory", "positioning"],
+        symbols_by_module={"positioning": ["J"]},
+        resume=False,
+        retries=0,
+    )
+    assert set(res["modules"]) == {"positioning"}
+    assert fake.calls == {"J": 1}
+    assert res["failed_symbols"] == []

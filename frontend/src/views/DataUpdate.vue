@@ -102,7 +102,7 @@
       <el-card v-if="currentTask" shadow="never" class="task-panel">
         <div class="task-head">
           <el-tag
-            :type="currentTask.status === 'success' ? 'success' : (currentTask.status === 'failed' ? 'danger' : '')"
+            :type="currentTask.status === 'success' ? 'success' : (['failed', 'error'].includes(currentTask.status) ? 'danger' : '')"
             size="small"
           >
             {{ currentTask.status === 'running' ? '运行中' : (currentTask.status === 'success' ? '成功' : '失败') }}
@@ -181,11 +181,17 @@
         </el-form>
         <div class="task-meta">
           按品种并发（上限 8，避免 akshare 限流）；已有数据的品种自动跳过，失败的品种
-          集中重试 2 次后列入失败清单，可只重试这批。
+          集中重试 2 次（退避 + 降并发）后列入失败清单；一键重试只回放失败的模块 × 品种。
         </div>
         <div v-if="failedSymbols.length" class="task-meta">
-          上次失败品种：
-          <el-button size="small" type="warning" @click="retryFailedSymbols">
+          上次失败品种（只重跑失败模块）：
+          <el-button
+            size="small"
+            type="warning"
+            :loading="bulkSubmitting"
+            :disabled="taskRunning"
+            @click="retryFailedSymbols"
+          >
             一键重试 {{ failedSymbols.length }} 个
           </el-button>
           <span class="log-details">{{ failedSymbols.join(' ') }}</span>
@@ -359,6 +365,8 @@ const bulkResume = ref(true)
 const bulkForce = ref(false)
 const bulkSubmitting = ref(false)
 const failedSymbols = ref([])
+// 失败明细所属任务：一键重试按 task_id 回放（模块 × 品种），不再靠前端猜测模块
+const lastFailedTaskId = ref(null)
 
 async function handleBulkUpdate() {
   if (taskRunning.value) {
@@ -386,9 +394,27 @@ async function handleBulkUpdate() {
 
 async function retryFailedSymbols() {
   if (!failedSymbols.value.length) return
-  selectedVarieties.value = [...failedSymbols.value]
-  bulkResume.value = false
-  await handleBulkUpdate()
+  if (taskRunning.value) {
+    ElMessage.info(`已有任务（${currentTask.value.module_name}）正在运行，请等待完成后再试`)
+    return
+  }
+  if (!lastFailedTaskId.value) {
+    ElMessage.warning('未找到失败明细所属任务，请重新执行批量更新')
+    return
+  }
+  bulkSubmitting.value = true
+  try {
+    // 只重跑失败的模块 × 失败品种，不动已成功的模块（后端按 task_id 读取失败明细）
+    const result = await dataApi.retryBulkUpdate(lastFailedTaskId.value, { max_workers: 2 })
+    if (!result || !result.task_id) throw new Error('后端未返回任务 ID')
+    if (result.already_running) {
+      ElMessage.info(result.message || '已有任务在运行，已自动跟踪该任务')
+    }
+    startPolling(result.task)
+  } catch (e) {
+    bulkSubmitting.value = false
+    ElMessage.error('提交重试任务失败，请确认后端服务正常')
+  }
 }
 
 // ================= 后台任务轮询 =================
@@ -420,8 +446,8 @@ async function pollTaskOnce() {
   try {
     const t = await dataApi.getDataTask(task.task_id)
     currentTask.value = t
-    // partial = 批量更新部分品种失败（已完成，不再轮询）
-    if (['success', 'failed', 'partial'].includes(t.status)) {
+    // partial = 批量更新部分品种失败（已完成，不再轮询）；error = 后端单模块更新失败
+    if (['success', 'failed', 'partial', 'error'].includes(t.status)) {
       await handleTaskFinished(t)
     }
   } catch (e) {
@@ -452,8 +478,12 @@ async function handleTaskFinished(t) {
   updating.value = ''
   refreshingContracts.value = false
   bulkSubmitting.value = false
-  // 批量更新：把失败品种留下来，供"一键重试"
-  failedSymbols.value = t.failed_symbols || []
+  // 失败清单：批量任务以最新一次为准（无失败则清空）；单模块任务只在有失败时登记
+  const failed = t.failed_symbols || []
+  if (t.kind === 'bulk_update' || failed.length) {
+    failedSymbols.value = failed
+    lastFailedTaskId.value = failed.length ? t.task_id : null
+  }
   // 完成后刷新品种数据状态（主力合约/数据状态列）
   await loadCommodities()
 }
@@ -462,6 +492,7 @@ function dismissTask() {
   stopPolling()
   updating.value = ''
   refreshingContracts.value = false
+  bulkSubmitting.value = false
   currentTask.value = null
 }
 
@@ -469,7 +500,14 @@ function dismissTask() {
 async function resumeRunningTask() {
   try {
     const res = await dataApi.listDataTasks()
-    const running = (res.tasks || []).find((t) => t.status === 'running')
+    const tasks = res.tasks || []
+    // 刷新页面后恢复"上次失败品种"（任务列表按新→旧返回），避免重试入口随内存丢失
+    const lastBulk = tasks.find((t) => t.kind === 'bulk_update' && t.status !== 'running')
+    if (lastBulk) {
+      failedSymbols.value = lastBulk.failed_symbols || []
+      lastFailedTaskId.value = failedSymbols.value.length ? lastBulk.task_id : null
+    }
+    const running = tasks.find((t) => t.status === 'running')
     if (running) {
       ElMessage.info(`检测到后台任务（${running.module_name}）仍在运行，已恢复进度跟踪`)
       startPolling(running)

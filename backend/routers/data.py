@@ -6,6 +6,7 @@ from loguru import logger
 from services.data_service import data_manager_service
 from services.commodity_service import commodity_service
 from services.data_task_service import data_task_service
+from services.bulk_update_service import RETRY_MAX_WORKERS
 from models.data import DataStatusResponse
 
 router = APIRouter(prefix="/api/data", tags=["数据管理"])
@@ -129,6 +130,60 @@ async def bulk_update(
         if already
         else f"批量更新任务已提交：{task['module_name']}（并发 {max_workers} 路，"
              f"{'断点续传' if resume and not force else '全量重跑'}）"
+    )
+    return {"task_id": task["task_id"], "already_running": already, "message": message, "task": task}
+
+
+@router.post("/bulk-update/retry/{task_id}")
+async def retry_bulk_update(
+    task_id: str,
+    max_workers: int = Query(RETRY_MAX_WORKERS, ge=1, le=8, description="并发品种数（重试建议低并发）"),
+    retries: int = Query(1, ge=0, le=5, description="本次重试自身的失败重试次数"),
+) -> Dict[str, Any]:
+    """按失败明细重试：只回放失败的（模块 × 品种），不动已成功的模块。
+
+    失败实际发生在（模块, 品种）粒度；旧版前端只拿扁平 failed_symbols 去重跑
+    当前选中的全部模块，会把已成功模块按 resume=false 重下一遍，极易再次触发限流。
+    """
+    src = data_task_service.get(task_id)
+    if src is None:
+        raise HTTPException(status_code=404, detail=f"任务不存在: {task_id}")
+    if src.get("status") == "running":
+        raise HTTPException(status_code=409, detail="该任务仍在运行，无需重试")
+
+    details = src.get("failed_details") or []
+    if not details:
+        # 兜底：无明细的历史任务，只能按原任务模块列表整体回放
+        symbols = src.get("failed_symbols") or []
+        modules = [m for m in (src.get("modules") or []) if m in VALID_MODULES]
+        if not symbols or not modules:
+            raise HTTPException(status_code=400, detail="该任务没有可重试的失败品种")
+        details = [{"module": m, "symbols": symbols} for m in modules]
+
+    per_module: Dict[str, List[str]] = {}
+    for item in details:
+        mk = item.get("module")
+        syms = [str(s).strip().upper() for s in (item.get("symbols") or []) if str(s).strip()]
+        if mk in VALID_MODULES and syms:
+            per_module.setdefault(mk, []).extend(syms)
+    if not per_module:
+        raise HTTPException(status_code=400, detail="该任务没有可重试的失败品种")
+
+    # resume=False：失败品种可能留下半截 CSV，必须绕过断点续传判定
+    task, already = data_task_service.submit_bulk_update(
+        list(per_module.keys()),
+        symbols_by_module=per_module,
+        target_date=src.get("target_date"),
+        max_workers=max_workers,
+        resume=False,
+        force=False,
+        retries=retries,
+    )
+    message = (
+        f"已有任务在运行（{task['module_name']}），已自动跟踪该任务，无需重复提交"
+        if already
+        else f"失败重试任务已提交：{'、'.join(per_module.keys())}，"
+             f"共 {sum(len(v) for v in per_module.values())} 个品种次（并发 {max_workers} 路）"
     )
     return {"task_id": task["task_id"], "already_running": already, "message": message, "task": task}
 
