@@ -344,6 +344,8 @@ class DataTaskService:
         task["total"] = task.get("total") or 1
         task["percent"] = 100
         task["stage"] = task["stage"] or "完成"
+        # 任务结束即失效数据新鲜度缓存，前端刷新即可看到最新数据日期
+        data_manager_service.invalidate_freshness()
         with self._lock:
             if self._active == task_id:
                 self._active = None

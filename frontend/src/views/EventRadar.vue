@@ -172,6 +172,14 @@
             <div class="event-title">
               {{ row.title }}
               <el-tooltip
+                v-if="row.pinned"
+                :content="row.pin_reason || '强冲击事件，常驻置顶'"
+              >
+                <el-tag size="small" type="danger" effect="dark" class="pin-tag">
+                  强冲击置顶
+                </el-tag>
+              </el-tooltip>
+              <el-tooltip
                 v-if="row.retained"
                 :content="row.retain_reason || '核心品种仍处于趋势加速/平稳阶段'"
               >
@@ -236,6 +244,8 @@
       <div v-if="events.length" class="table-foot">
         列表默认只展示最近 5 个交易日；若事件核心品种当前处于趋势加速（1a）或趋势平稳（1b）
         阶段，该事件会继续保留并标记「趋势延续」。
+        强度达到 4 档（事件后波动 ≥3%）的事件滑出近期窗口后仍会置顶常驻（默认回看一年，最多 10 条），
+        优先保留强度与波动幅度最高的老事件，置顶区内按日期倒序展示并标记「强冲击置顶」。
         强度取事件后 1 个交易日（海外事件考虑时差取 2 个）波动最大的映射品种，初始以主题配置首位
         为核心，其它品种波动更大时自动替换，强度列标签即实际驱动品种。
         阶段按事件文本中的升级 / 缓和词频判定；强度按事件后 1 个交易日（海外事件考虑时差取 2 个）
@@ -782,6 +792,10 @@ onBeforeUnmount(() => {
   line-height: 1.45;
 }
 .retained-tag {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.pin-tag {
   margin-left: 6px;
   vertical-align: middle;
 }

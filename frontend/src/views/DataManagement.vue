@@ -22,8 +22,9 @@
       </el-col>
       <el-col :span="6">
         <el-card shadow="hover">
-          <template #header><span>🕐 最近更新</span></template>
-          <div class="metric-value-sm">{{ lastUpdate }}</div>
+          <template #header><span>🗓️ 数据截止</span></template>
+          <div class="metric-value-sm">{{ latestDataDate }}</div>
+          <div class="metric-sub">文件更新 {{ lastUpdate }}</div>
         </el-card>
       </el-col>
     </el-row>
@@ -64,6 +65,12 @@
             </el-col>
             <el-col :span="8">
               <p>最后更新: {{ info.last_update }}</p>
+              <p>
+                数据日期: {{ info.latest_data_date || '未知' }}
+                <span v-if="info.commodities_with_data" class="module-status">
+                  （{{ info.latest_data_symbols }}/{{ info.commodities_with_data }} 品种）
+                </span>
+              </p>
               <p v-if="info.error" class="error-text">{{ info.error }}</p>
             </el-col>
           </el-row>
@@ -126,6 +133,14 @@ const lastUpdate = computed(() => {
   return dates.sort().pop() || '未知'
 })
 
+// 各模块最新数据日期取最大值：一眼看到数据实际截止到哪一天
+const latestDataDate = computed(() => {
+  const dates = Object.values(dataStatus.value.modules || {})
+    .map(m => m.latest_data_date)
+    .filter(Boolean)
+  return dates.sort().pop() || '未知'
+})
+
 function statusType(status) {
   const map = { success: 'success', error: 'danger', empty: 'warning' }
   return map[status] || 'info'
@@ -178,6 +193,7 @@ onMounted(async () => {
 .overview-row { margin-bottom: 16px; }
 .metric-value { font-size: 28px; font-weight: 700; color: #409eff; }
 .metric-value-sm { font-size: 14px; color: #606266; }
+.metric-sub { margin-top: 4px; font-size: 12px; color: #909399; }
 .card-header { display: flex; justify-content: space-between; align-items: center; }
 .module-title { display: flex; align-items: center; gap: 8px; }
 .module-status { color: #909399; font-size: 13px; }

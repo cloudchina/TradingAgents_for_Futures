@@ -2,10 +2,11 @@
 import os
 import sys
 import csv
+import time
 import importlib
 import inspect
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, date
 from typing import Dict, List, Optional, Any, Callable
 from loguru import logger
 
@@ -38,6 +39,49 @@ def _normalize_date_cell(value: Any) -> str:
     if len(s) == 8 and s.isdigit():
         return f"{s[:4]}-{s[4:6]}-{s[6:]}"
     return s
+
+
+def _date_only(value: Any) -> str:
+    """从日期/时间单元格中提取 YYYY-MM-DD；无法识别时返回空串。"""
+    s = str(value or "").strip().strip('"')
+    if not s:
+        return ""
+    head = s[:10]
+    if len(head) == 10 and head[4] in "-/" and head[7] in "-/":
+        return head.replace("/", "-")
+    if len(s) == 8 and s.isdigit():
+        return f"{s[:4]}-{s[4:6]}-{s[6:]}"
+    return ""
+
+
+def _read_header_line(path: Path) -> List[str]:
+    """读取 CSV 表头（用于定位日期列）。"""
+    try:
+        with path.open("r", encoding="utf-8-sig", errors="ignore", newline="") as f:
+            first = f.readline()
+        return next(csv.reader([first])) if first else []
+    except Exception:
+        return []
+
+
+def _read_last_nonempty_line(path: Path, block_size: int = 4096) -> str:
+    """从文件尾部倒读最后一个非空行，避免为取最新日期扫描整表。"""
+    try:
+        with path.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            pos = f.tell()
+            buffer = b""
+            while pos > 0:
+                size = min(block_size, pos)
+                pos -= size
+                f.seek(pos)
+                buffer = f.read(size) + buffer
+                lines = [ln for ln in buffer.splitlines() if ln.strip()]
+                if len(lines) >= 2 or pos == 0:
+                    return lines[-1].decode("utf-8-sig", errors="ignore") if lines else ""
+        return ""
+    except Exception:
+        return ""
 
 
 # 模块配置映射
@@ -93,8 +137,14 @@ class DataManagerService:
     def __init__(self):
         self.data_root = Path(settings.DATA_ROOT_DIR)
         self.project_root = Path(__file__).resolve().parent.parent
+        # 数据新鲜度短缓存（避免前端轮询时反复读 354 个文件尾部）
+        self._freshness_cache = None
         # 启动时确保目录存在
         self._ensure_directories()
+
+    def invalidate_freshness(self) -> None:
+        """数据更新任务结束后清空新鲜度缓存，保证前端立即看到新日期。"""
+        self._freshness_cache = None
 
     def _ensure_directories(self):
         """确保所有模块和品种的数据目录存在"""
@@ -149,9 +199,13 @@ class DataManagerService:
 
             total_records = 0
             last_update = None
+            latest_data_date = ""
+            latest_data_symbols = 0
+            commodities_with_data = 0
             for commodity_dir in commodities:
                 data_file = commodity_dir / config["data_file"]
                 if data_file.exists():
+                    commodities_with_data += 1
                     try:
                         with open(data_file, "r", encoding="utf-8-sig", errors="ignore") as f:
                             lines = sum(1 for _ in f) - 1
@@ -161,9 +215,19 @@ class DataManagerService:
                     mtime = datetime.fromtimestamp(data_file.stat().st_mtime)
                     if last_update is None or mtime > last_update:
                         last_update = mtime
+                    # 文件按日期升序写入，末行日期即该品种最新数据日
+                    day = self._latest_date_in_file(data_file)
+                    if day:
+                        if day > latest_data_date:
+                            latest_data_date, latest_data_symbols = day, 1
+                        elif day == latest_data_date:
+                            latest_data_symbols += 1
 
             status.total_records = total_records
             status.last_update = last_update.strftime("%Y-%m-%d %H:%M") if last_update else "未知"
+            status.latest_data_date = latest_data_date
+            status.latest_data_symbols = latest_data_symbols
+            status.commodities_with_data = commodities_with_data
             status.path = str(module_path)
             status.status = "success" if len(commodities) > 0 else "empty"
 
@@ -173,6 +237,68 @@ class DataManagerService:
             logger.error(f"获取模块 {module_key} 状态失败: {e}")
 
         return status
+
+    def _latest_date_in_file(self, path: Path) -> str:
+        """单个数据文件的最新日期：表头定位日期列 + 末尾行取值。"""
+        header = _read_header_line(path)
+        date_idx = _detect_date_column(header)
+        if date_idx is None:
+            return ""
+        line = _read_last_nonempty_line(path)
+        if not line:
+            return ""
+        try:
+            cells = next(csv.reader([line]))
+        except Exception:
+            cells = line.split(",")
+        if date_idx >= len(cells):
+            return ""
+        return _date_only(cells[date_idx])
+
+    def get_data_freshness(self, max_age_seconds: int = 30) -> Dict[str, Any]:
+        """各模块最新数据日期（轻量：只读表头与末行，不做全表扫描）。
+
+        返回结构：
+            {"today": "YYYY-MM-DD", "modules": {key: {
+                "latest_date": "YYYY-MM-DD", "symbols_with_date": n,
+                "symbols_with_data": n, "total_symbols": n}}}
+        """
+        now = time.monotonic()
+        if self._freshness_cache and now - self._freshness_cache[0] <= max_age_seconds:
+            return self._freshness_cache[1]
+
+        total_symbols = len(commodity_service.get_symbols())
+        modules: Dict[str, Dict[str, Any]] = {}
+        for module_key, config in MODULE_CONFIG.items():
+            module_path = self._module_path(config)
+            latest_date = ""
+            symbols_with_date = 0
+            symbols_with_data = 0
+            if module_path.exists():
+                for commodity_dir in module_path.iterdir():
+                    if not commodity_dir.is_dir():
+                        continue
+                    data_file = commodity_dir / config["data_file"]
+                    if not data_file.exists():
+                        continue
+                    symbols_with_data += 1
+                    day = self._latest_date_in_file(data_file)
+                    if not day:
+                        continue
+                    if day > latest_date:
+                        latest_date, symbols_with_date = day, 1
+                    elif day == latest_date:
+                        symbols_with_date += 1
+            modules[module_key] = {
+                "latest_date": latest_date,
+                "symbols_with_date": symbols_with_date,
+                "symbols_with_data": symbols_with_data,
+                "total_symbols": total_symbols,
+            }
+
+        payload = {"today": date.today().isoformat(), "modules": modules}
+        self._freshness_cache = (now, payload)
+        return payload
 
     def get_module_varieties(self, module_key: str) -> List[Dict[str, Any]]:
         config = MODULE_CONFIG.get(module_key)

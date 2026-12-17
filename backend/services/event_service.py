@@ -243,6 +243,9 @@ class EventService:
             "overseas_days": max(1, int(cfg.get("overseas_days") or 2)),
             "intraday_threshold": float(cfg.get("intraday_threshold") or 5.0),
             "aggregation": str(cfg.get("aggregation") or "max").lower(),
+            "pin_level": max(1, int(cfg.get("pin_level") or 4)),
+            "pin_limit": max(1, int(cfg.get("pin_limit") or 10)),
+            "pin_days": max(0, int(cfg.get("pin_days") if cfg.get("pin_days") is not None else 365)),
             "levels": levels or [(5.0, 5), (3.0, 4), (2.0, 3), (1.0, 2)],
             "overseas_keywords": keywords,
         }
@@ -982,6 +985,45 @@ class EventService:
                 )
         return retained
 
+    def _pinned_events(self, before: str) -> Dict[int, str]:
+        """强冲击老事件置顶：已滑出近 5 个交易日窗口的高强度事件。
+
+        只置顶「老」事件：仍在近期窗口内的事件本来就按日期展示，无需重复提升；
+        回看窗口由 pin_days 控制（0=不限），按强度、波动幅度筛选并限制条数，
+        防止置顶区无限膨胀。
+        """
+        cfg = self.impact_settings()
+        level = int(cfg["pin_level"])
+        limit = int(cfg["pin_limit"])
+        pin_days = int(cfg["pin_days"])
+        since = (
+            "1970-01-01"
+            if pin_days <= 0
+            else (date.today() - timedelta(days=pin_days - 1)).isoformat()
+        )
+
+        conn = self.hub.connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT id, strength, move_pct FROM events
+                WHERE strength >= ? AND event_date >= ? AND event_date < ?
+                ORDER BY strength DESC, COALESCE(move_pct, 0) DESC, event_date DESC
+                LIMIT ?
+                """,
+                (level, since, before, limit),
+            ).fetchall()
+        finally:
+            conn.close()
+
+        pinned: Dict[int, str] = {}
+        for row in rows:
+            reason = f"强冲击 {row['strength']}/5"
+            if row["move_pct"] is not None:
+                reason += f" · 波动 {row['move_pct']}%"
+            pinned[row["id"]] = reason
+        return pinned
+
     @staticmethod
     def _fetch_intraday_quote(symbol: str) -> Optional[Dict]:
         """盘中报价：优先新浪主连，返回相对昨结的盘中最大偏离幅度。"""
@@ -1292,6 +1334,7 @@ class EventService:
             # 趋势延续保留需要回看全历史，不受时间窗限制
             cutoff = "1970-01-01"
         retain_map: Dict[int, str] = {}
+        pin_map: Dict[int, str] = {}
         recent_cutoff: Optional[str] = None
         if recent_only:
             recent_cutoff = self._recent_trading_cutoff()
@@ -1300,15 +1343,20 @@ class EventService:
                 retain_map = self._retained_events(conn, recent_cutoff, cutoff)
             finally:
                 conn.close()
+            try:
+                pin_map = self._pinned_events(recent_cutoff)
+            except Exception as e:
+                logger.warning(f"强冲击事件置顶计算失败（不影响列表）: {e}")
 
         where = ["event_date >= ?"]
         params: List = [cutoff]
 
         if recent_only:
-            if retain_map:
-                placeholders = ",".join("?" * len(retain_map))
+            keep_ids = {**retain_map, **pin_map}
+            if keep_ids:
+                placeholders = ",".join("?" * len(keep_ids))
                 where.append(f"(event_date >= ? OR id IN ({placeholders}))")
-                params.extend([recent_cutoff, *retain_map.keys()])
+                params.extend([recent_cutoff, *keep_ids.keys()])
             else:
                 where.append("event_date >= ?")
                 params.append(recent_cutoff)
@@ -1337,6 +1385,15 @@ class EventService:
             where.append("id IN (SELECT event_id FROM event_variety WHERE symbol = ?)")
             params.append(symbol.upper())
 
+        pinned_ids = list(pin_map.keys())
+        order_sql = " ORDER BY event_date DESC, id DESC"
+        if pinned_ids:
+            marks = ",".join("?" * len(pinned_ids))
+            order_sql = (
+                f" ORDER BY CASE WHEN id IN ({marks}) THEN 0 ELSE 1 END, "
+                f"CASE WHEN id IN ({marks}) THEN strength ELSE 0 END DESC, "
+                "event_date DESC, id DESC"
+            )
         sql = (
             "SELECT id, topic_id, topic_name, event_date, title, stage, "
             "article_count, lead_url, lead_source, first_published_at, "
@@ -1344,8 +1401,13 @@ class EventService:
             "origin, move_pct, impact_date, impact_window, summary, key_points, "
             "summary_source, updated_at FROM events WHERE "
             + " AND ".join(where)
-            + " ORDER BY event_date DESC, id DESC LIMIT ?"
+            + order_sql
+            + " LIMIT ?"
         )
+        if pinned_ids:
+            # ORDER BY 中两处 IN 占位符各需要一份参数
+            params.extend(pinned_ids)
+            params.extend(pinned_ids)
         params.append(limit)
 
         conn = self.hub.connect()
@@ -1422,6 +1484,8 @@ class EventService:
                     "updated_at": row["updated_at"],
                     "retained": row["id"] in retain_map,
                     "retain_reason": retain_map.get(row["id"], ""),
+                    "pinned": row["id"] in pin_map,
+                    "pin_reason": pin_map.get(row["id"], ""),
                     "impacts": [
                         {
                             "symbol": i["symbol"],
@@ -1461,6 +1525,7 @@ class EventService:
             "recent_only": recent_only,
             "recent_cutoff": recent_cutoff,
             "retained_count": len(retain_map),
+            "pinned_count": sum(1 for e in events if e["pinned"]),
             "symbol": symbol.upper() if symbol else None,
             "query": query,
             "count": len(events),

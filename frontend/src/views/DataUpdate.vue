@@ -55,6 +55,25 @@
         </div>
       </template>
 
+      <!-- 数据新鲜度：各模块最新数据日期（定时更新完成后自动刷新） -->
+      <div class="freshness-bar">
+        <span class="freshness-label">数据截止</span>
+        <el-tag
+          v-for="item in updateItems"
+          :key="item.key"
+          size="small"
+          effect="plain"
+          :type="freshness[item.key]?.latest_date ? 'success' : 'info'"
+        >
+          {{ item.name }}
+          <strong>{{ freshness[item.key]?.latest_date || '暂无' }}</strong>
+          <span v-if="freshness[item.key]?.latest_date" class="freshness-cover">
+            {{ freshness[item.key].symbols_with_date }}/{{ freshness[item.key].total_symbols }}
+          </span>
+        </el-tag>
+        <span v-if="freshnessToday" class="freshness-today">今天 {{ freshnessToday }}</span>
+      </div>
+
       <!-- 品种选择 -->
       <el-form :inline="true" style="margin-bottom: 16px">
         <el-form-item label="更新品种">
@@ -259,6 +278,10 @@ const selectedVarieties = ref([])
 const targetDate = ref(new Date().toISOString().split('T')[0])
 const updating = ref('')
 const updateLogs = ref([])
+// 各模块最新数据日期：定时更新任务在后台完成后，靠轻量接口轮询同步
+const freshness = ref({})
+const freshnessToday = ref('')
+let freshnessTimer = null
 
 // 修复(C1)：数据更新任务化。currentTask 为正在后台运行 / 最近一次完成的任务
 const currentTask = ref(null)
@@ -307,6 +330,16 @@ async function loadCommodities() {
     ElMessage.error('获取品种列表失败')
   } finally {
     loadingCommodities.value = false
+  }
+}
+
+async function loadFreshness() {
+  try {
+    const res = await dataApi.getFreshness()
+    freshness.value = res.modules || {}
+    freshnessToday.value = res.today || ''
+  } catch (e) {
+    // 静默：新鲜度展示失败不影响更新操作
   }
 }
 
@@ -484,8 +517,8 @@ async function handleTaskFinished(t) {
     failedSymbols.value = failed
     lastFailedTaskId.value = failed.length ? t.task_id : null
   }
-  // 完成后刷新品种数据状态（主力合约/数据状态列）
-  await loadCommodities()
+  // 完成后刷新品种数据状态（主力合约/数据状态列）与各模块最新数据日期
+  await Promise.all([loadCommodities(), loadFreshness()])
 }
 
 function dismissTask() {
@@ -519,17 +552,37 @@ async function resumeRunningTask() {
 
 onMounted(() => {
   loadCommodities()
+  loadFreshness()
+  // 定时更新由后端调度触发，页面常驻时按分钟同步数据截止日
+  freshnessTimer = setInterval(loadFreshness, 60000)
   resumeRunningTask()
 })
 
 onBeforeUnmount(() => {
   stopPolling()
+  if (freshnessTimer) {
+    clearInterval(freshnessTimer)
+    freshnessTimer = null
+  }
 })
 </script>
 
 <style scoped>
 .card-header { display: flex; justify-content: space-between; align-items: center; }
 .overview-card { margin-bottom: 16px; }
+.freshness-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  background: #f5f7fa;
+  border-radius: 6px;
+}
+.freshness-label { font-size: 12px; color: #909399; }
+.freshness-cover { margin-left: 4px; color: #909399; font-size: 11px; }
+.freshness-today { margin-left: auto; font-size: 12px; color: #c0c4cc; }
 .update-card { margin-bottom: 16px; }
 .update-item { display: flex; justify-content: space-between; align-items: center; }
 .update-info { display: flex; align-items: center; gap: 12px; }

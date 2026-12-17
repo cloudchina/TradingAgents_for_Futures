@@ -20,6 +20,12 @@ async def get_data_status() -> DataStatusResponse:
     return data_manager_service.get_data_status()
 
 
+@router.get("/freshness")
+async def get_data_freshness() -> Dict[str, Any]:
+    """各模块最新数据日期（轻量：只读表头与末行，供前端展示数据截止日）。"""
+    return data_manager_service.get_data_freshness()
+
+
 @router.get("/commodities")
 async def get_commodities() -> List[Dict[str, Any]]:
     """获取所有品种配置（含主力合约和数据状态）"""

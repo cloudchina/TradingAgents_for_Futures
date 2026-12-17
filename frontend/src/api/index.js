@@ -35,6 +35,8 @@ export const systemApi = {
 // 🔧 清理(P2)：移除无调用封装 getDominantContracts（主力合约信息已含于 /data/commodities 行内）
 export const dataApi = {
   getStatus: () => api.get('/data/status'),
+  // 各模块最新数据日期（轻量接口，供页面展示数据截止日）
+  getFreshness: () => api.get('/data/freshness'),
   getCommodities: () => api.get('/data/commodities'),
   refreshDominantContracts: () => api.post('/data/dominant-contracts/refresh'),
   getVarieties: (moduleKey) => api.get(`/data/varieties/${moduleKey}`),

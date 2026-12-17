@@ -23,6 +23,10 @@ impact:
   overseas_days: 2          # 海外事件冲击窗口
   intraday_threshold: 5.0   # 盘中（未收盘）波动达到该百分比即提升强度并弹窗提醒
   aggregation: dynamic
+  # 强冲击事件置顶：滑出「最近 5 个交易日」窗口后仍常驻列表顶部
+  pin_level: 4              # 强度达到该档（4=事件后波动≥3%）
+  pin_limit: 10             # 最多置顶条数（优先强度、波动幅度最高的老事件）
+  pin_days: 365             # 置顶回看天数（0=不限，历史强冲击一直保留）
   levels:
     - {move: 5.0, level: 5}
     - {move: 3.0, level: 4}

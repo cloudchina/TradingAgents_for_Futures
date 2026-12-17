@@ -19,6 +19,10 @@ class ModuleStatus(BaseModel):
     commodities_count: int = 0
     total_records: int = 0
     last_update: str = "未知"
+    # 最新数据日期（各品种数据文件的末行日期取最大值）
+    latest_data_date: str = ""
+    latest_data_symbols: int = 0
+    commodities_with_data: int = 0
     error: str = ""
     path: str = ""
 
