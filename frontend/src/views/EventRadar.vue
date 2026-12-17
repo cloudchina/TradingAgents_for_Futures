@@ -13,7 +13,7 @@
         <el-card shadow="hover">
           <template #header><span>📌 事件节点</span></template>
           <div class="metric-value">{{ statsData.events || 0 }}</div>
-          <div class="metric-hint">近 5 个交易日 · 趋势延续保留</div>
+          <div class="metric-hint">近 5 个交易日 · 强冲击冻结置顶</div>
         </el-card>
       </el-col>
       <el-col :span="6">
@@ -118,12 +118,61 @@
         </template>
       </el-alert>
 
+      <!-- 强冲击冻结区：下方列表滚动时保持不动（类似 Excel 冻结首行） -->
+      <div v-if="pinnedEvents.length" class="pinned-block">
+        <div class="pinned-head">
+          <span class="pinned-title">📌 强冲击冻结</span>
+          <span class="pinned-hint">
+            最近 5 个交易日内强度 ≥4（事件后波动 ≥3%）的事件，共 {{ pinnedEvents.length }} 条
+          </span>
+        </div>
+        <el-table
+          :data="pinnedEvents"
+          size="small"
+          border
+          class="event-table pinned-table"
+          @row-click="openDetail"
+        >
+          <el-table-column label="日期" width="104" prop="date" />
+          <el-table-column label="主题" width="150">
+            <template #default="{ row }">
+              <el-tag size="small" effect="plain">{{ row.topic_name }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="强度" width="150">
+            <template #default="{ row }">
+              <div class="strength-cell" :title="row.pin_reason || ''">
+                <span class="strength">
+                  <i v-for="n in 5" :key="n" :class="['dot', { on: n <= row.strength }]" />
+                </span>
+                <span class="move-pct">{{ row.move_pct }}%</span>
+                <span v-if="row.driver_symbol" class="driver-symbol">
+                  {{ row.driver_symbol }}
+                </span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="事件" min-width="330">
+            <template #default="{ row }">
+              <div class="event-title">{{ row.title }}</div>
+              <div v-if="row.summary" class="event-summary">{{ row.summary }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="76" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click.stop="openDetail(row)">详情</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
       <el-table
         v-loading="loading"
-        :data="filteredEvents"
+        :data="scrollEvents"
         size="small"
         border
         highlight-current-row
+        max-height="520"
         class="event-table"
         @row-click="openDetail"
       >
@@ -171,22 +220,6 @@
           <template #default="{ row }">
             <div class="event-title">
               {{ row.title }}
-              <el-tooltip
-                v-if="row.pinned"
-                :content="row.pin_reason || '强冲击事件，常驻置顶'"
-              >
-                <el-tag size="small" type="danger" effect="dark" class="pin-tag">
-                  强冲击置顶
-                </el-tag>
-              </el-tooltip>
-              <el-tooltip
-                v-if="row.retained"
-                :content="row.retain_reason || '核心品种仍处于趋势加速/平稳阶段'"
-              >
-                <el-tag size="small" type="warning" effect="plain" class="retained-tag">
-                  趋势延续
-                </el-tag>
-              </el-tooltip>
             </div>
             <div v-if="row.summary" class="event-summary">{{ row.summary }}</div>
           </template>
@@ -242,10 +275,9 @@
       </el-table>
 
       <div v-if="events.length" class="table-foot">
-        列表默认只展示最近 5 个交易日；若事件核心品种当前处于趋势加速（1a）或趋势平稳（1b）
-        阶段，该事件会继续保留并标记「趋势延续」。
-        强度达到 4 档（事件后波动 ≥3%）的事件滑出近期窗口后仍会置顶常驻（默认回看一年，最多 10 条），
-        优先保留强度与波动幅度最高的老事件，置顶区内按日期倒序展示并标记「强冲击置顶」。
+        列表只展示最近 5 个交易日的事件，更早的事件不再保留。
+        其中强度达到 4 档（事件后波动 ≥3%）的强冲击事件冻结在顶部：下方列表滚动时置顶区保持不动，
+        置顶区按强度与波动幅度筛选（最多 10 条）并按日期倒序展示。
         强度取事件后 1 个交易日（海外事件考虑时差取 2 个）波动最大的映射品种，初始以主题配置首位
         为核心，其它品种波动更大时自动替换，强度列标签即实际驱动品种。
         阶段按事件文本中的升级 / 缓和词频判定；强度按事件后 1 个交易日（海外事件考虑时差取 2 个）
@@ -535,6 +567,9 @@ const lastHarvested = computed(() =>
 const filteredEvents = computed(() =>
   events.value.filter((item) => !stageFilter.value || item.stage === stageFilter.value)
 )
+// 强冲击事件单独冻结在顶部，下方列表独立滚动
+const pinnedEvents = computed(() => filteredEvents.value.filter((item) => item.pinned))
+const scrollEvents = computed(() => filteredEvents.value.filter((item) => !item.pinned))
 
 const drawerTitle = computed(() =>
   currentEvent.value
@@ -791,13 +826,29 @@ onBeforeUnmount(() => {
   color: #303133;
   line-height: 1.45;
 }
-.retained-tag {
-  margin-left: 6px;
-  vertical-align: middle;
+.pinned-block {
+  margin-bottom: 12px;
+  border: 1px solid #fbc4c4;
+  border-radius: 6px;
+  overflow: hidden;
 }
-.pin-tag {
-  margin-left: 6px;
-  vertical-align: middle;
+.pinned-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: #fef0f0;
+  border-bottom: 1px solid #fde2e2;
+}
+.pinned-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f56c6c;
+}
+.pinned-hint {
+  font-size: 12px;
+  color: #909399;
 }
 .driver-tag {
   margin-left: 4px;

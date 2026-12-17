@@ -245,7 +245,6 @@ class EventService:
             "aggregation": str(cfg.get("aggregation") or "max").lower(),
             "pin_level": max(1, int(cfg.get("pin_level") or 4)),
             "pin_limit": max(1, int(cfg.get("pin_limit") or 10)),
-            "pin_days": max(0, int(cfg.get("pin_days") if cfg.get("pin_days") is not None else 365)),
             "levels": levels or [(5.0, 5), (3.0, 4), (2.0, 3), (1.0, 2)],
             "overseas_keywords": keywords,
         }
@@ -919,8 +918,6 @@ class EventService:
 
     # 事件雷达默认只展示最近 5 个交易日；趋势仍在延续的老事件保留
     RECENT_TRADING_DAYS = 5
-    TREND_RETAIN_PATTERNS = ("_1A", "_1B")  # 趋势关键位置：1a 加速 / 1b 平稳
-
     @classmethod
     def _recent_trading_cutoff(cls, days: int = RECENT_TRADING_DAYS) -> str:
         """最近 N 个交易日的起始日期（含当天，若当天是交易日）。"""
@@ -933,85 +930,25 @@ class EventService:
                 return cursor.isoformat()
             cursor -= timedelta(days=1)
 
-    @classmethod
-    def _retained_events(
-        cls, conn, before: str, since: str = "1970-01-01"
-    ) -> Dict[int, str]:
-        """老事件保留判定：核心品种当前处于趋势加速（1a）或平稳（1b）阶段。"""
-        try:
-            from services.position_service import position_service
+    def _pinned_events(self, recent_cutoff: str) -> Dict[int, str]:
+        """近 5 个交易日内的强冲击事件：前端冻结在列表顶部。
 
-            snapshot = position_service.get_snapshot() or {}
-        except Exception as e:
-            logger.warning(f"读取趋势关键位置快照失败，事件列表按交易日截断: {e}")
-            return {}
-
-        generated = str(snapshot.get("generated_at") or "")[:10]
-        if generated:
-            try:
-                if (date.today() - date.fromisoformat(generated)).days > 10:
-                    return {}
-            except ValueError:
-                pass
-
-        items = {
-            str(item.get("symbol") or "").upper(): item
-            for item in (snapshot.get("items") or [])
-        }
-        if not items:
-            return {}
-
-        rows = conn.execute(
-            """
-            SELECT e.id, e.event_date, e.driver_symbol,
-                   (SELECT symbol FROM event_variety WHERE event_id = e.id
-                    ORDER BY rowid LIMIT 1) AS core_symbol
-            FROM events e
-            WHERE e.event_date < ? AND e.event_date >= ?
-            """,
-            (before, since),
-        ).fetchall()
-
-        retained: Dict[int, str] = {}
-        for row in rows:
-            symbol = str(row["driver_symbol"] or row["core_symbol"] or "").upper()
-            item = items.get(symbol)
-            if not item:
-                continue
-            code = str(item.get("position_code") or "")
-            if any(pattern in code for pattern in cls.TREND_RETAIN_PATTERNS):
-                retained[row["id"]] = (
-                    f"{symbol} {item.get('position_name') or ''}".strip()
-                )
-        return retained
-
-    def _pinned_events(self, before: str) -> Dict[int, str]:
-        """强冲击老事件置顶：已滑出近 5 个交易日窗口的高强度事件。
-
-        只置顶「老」事件：仍在近期窗口内的事件本来就按日期展示，无需重复提升；
-        回看窗口由 pin_days 控制（0=不限），按强度、波动幅度筛选并限制条数，
-        防止置顶区无限膨胀。
+        旧事件不再保留（时间久远缺乏参考意义）；置顶只针对近期窗口内的强冲击，
+        按强度、波动幅度排序并限制条数，避免置顶区挤压正常时间线。
         """
         cfg = self.impact_settings()
         level = int(cfg["pin_level"])
         limit = int(cfg["pin_limit"])
-        pin_days = int(cfg["pin_days"])
-        since = (
-            "1970-01-01"
-            if pin_days <= 0
-            else (date.today() - timedelta(days=pin_days - 1)).isoformat()
-        )
-
         conn = self.hub.connect()
         try:
             rows = conn.execute(
                 """
                 SELECT id, strength, move_pct FROM events
-                WHERE strength >= ? AND event_date >= ? AND event_date < ?
+                WHERE strength >= ? AND event_date >= ?
                 ORDER BY strength DESC, COALESCE(move_pct, 0) DESC, event_date DESC
                 LIMIT ?
                 """,
-                (level, since, before, limit),
+                (level, recent_cutoff, limit),
             ).fetchall()
         finally:
             conn.close()
@@ -1324,25 +1261,19 @@ class EventService:
     ) -> Dict:
         """事件检索：按时间窗 + 品种 + 关键词 + 主题组合过滤，返回事件及来源链接。
 
-        recent_only=True 时只展示最近 5 个交易日的事件；核心品种仍处于趋势加速（1a）
-        或平稳（1b）阶段的老事件会继续保留，并标记 retained / retain_reason。
+        recent_only=True 时只展示最近 5 个交易日的事件；其中强度达到 pin_level 的
+        强冲击事件标记 pinned，由前端冻结在列表顶部。
         """
         days = max(1, min(int(days), 3650))
         limit = max(1, min(int(limit), 200))
         cutoff = (date.today() - timedelta(days=days - 1)).isoformat()
         if recent_only:
-            # 趋势延续保留需要回看全历史，不受时间窗限制
+            # 列表只按最近 5 个交易日截断，不再保留更早的历史事件
             cutoff = "1970-01-01"
-        retain_map: Dict[int, str] = {}
         pin_map: Dict[int, str] = {}
         recent_cutoff: Optional[str] = None
         if recent_only:
             recent_cutoff = self._recent_trading_cutoff()
-            conn = self.hub.connect()
-            try:
-                retain_map = self._retained_events(conn, recent_cutoff, cutoff)
-            finally:
-                conn.close()
             try:
                 pin_map = self._pinned_events(recent_cutoff)
             except Exception as e:
@@ -1352,14 +1283,8 @@ class EventService:
         params: List = [cutoff]
 
         if recent_only:
-            keep_ids = {**retain_map, **pin_map}
-            if keep_ids:
-                placeholders = ",".join("?" * len(keep_ids))
-                where.append(f"(event_date >= ? OR id IN ({placeholders}))")
-                params.extend([recent_cutoff, *keep_ids.keys()])
-            else:
-                where.append("event_date >= ?")
-                params.append(recent_cutoff)
+            where.append("event_date >= ?")
+            params.append(recent_cutoff)
 
         if topic:
             where.append("topic_id = ?")
@@ -1482,8 +1407,6 @@ class EventService:
                     "key_points": _load_points(row["key_points"]),
                     "summary_source": row["summary_source"],
                     "updated_at": row["updated_at"],
-                    "retained": row["id"] in retain_map,
-                    "retain_reason": retain_map.get(row["id"], ""),
                     "pinned": row["id"] in pin_map,
                     "pin_reason": pin_map.get(row["id"], ""),
                     "impacts": [
@@ -1524,7 +1447,6 @@ class EventService:
             "days": days,
             "recent_only": recent_only,
             "recent_cutoff": recent_cutoff,
-            "retained_count": len(retain_map),
             "pinned_count": sum(1 for e in events if e["pinned"]),
             "symbol": symbol.upper() if symbol else None,
             "query": query,
@@ -1582,12 +1504,10 @@ class EventService:
                 "SELECT id, topic_id, topic_name, event_date FROM events"
             ).fetchall()
             total_articles = conn.execute("SELECT COUNT(*) AS c FROM articles").fetchone()["c"]
-            # 与列表口径一致：近 5 个交易日 + 趋势延续保留
+            # 与列表口径一致：只统计最近 5 个交易日
             recent_cutoff = self._recent_trading_cutoff()
-            retain_map = self._retained_events(conn, recent_cutoff)
             visible_events = [
-                row for row in event_rows
-                if row["event_date"] >= recent_cutoff or row["id"] in retain_map
+                row for row in event_rows if row["event_date"] >= recent_cutoff
             ]
             by_topic: Dict[str, Dict] = {}
             for row in visible_events:
@@ -1603,7 +1523,6 @@ class EventService:
             "events": len(visible_events),
             "events_total": len(event_rows),
             "recent_cutoff": recent_cutoff,
-            "retained_count": len(retain_map),
             "by_source": {
                 r["source"]: {
                     "count": r["c"],
