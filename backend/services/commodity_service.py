@@ -142,7 +142,8 @@ class CommodityService:
         1. 用当日（最近一个能取到数据的交易日）行情快照 futures_spot_price（生意社/100ppi）
            获取全部品种真实主力合约；
         2. 生意社未收录的品种（如 AO 氧化铝、SC 原油、B 豆二等）由新浪财经
-           futures_zh_realtime 补种：取该品种全部挂牌合约中“持仓量最大的真实合约”为主力；
+           futures_zh_realtime_sina（旧版 akshare 为 futures_zh_realtime）补种：
+           取该品种全部挂牌合约中“持仓量最大的真实合约”为主力；
         3. 结果同步写入本地主力合约库 <main_contract>/<SYMBOL>/dominant_contract.csv（目录自动创建），
            供持仓席位/换月复权等模块复用；
         4. 联网失败则回退本地主力合约库各品种最新记录；
@@ -227,7 +228,8 @@ class CommodityService:
         """
         对生意社(100ppi)未收录的品种，用新浪财经实时行情确认“当前主力合约”。
 
-        新浪 futures_zh_realtime 返回某品种全部挂牌合约并按持仓量(position)降序排列；
+        新浪 futures_zh_realtime_sina（旧版 akshare 为 futures_zh_realtime）返回某品种
+        全部挂牌合约并按持仓量(position)降序排列；
         其中 symbol 形如 XX0 的行是主连/连续行情，需剔除；随后从真实合约中取持仓量
         最大的一个作为主力（真实具体合约，如 AO2601 / SC2610）。
 
@@ -240,9 +242,12 @@ class CommodityService:
         if not symbols:
             return {}
         try:
-            import akshare as ak
+            from core.akshare_compat import ak_api
             from modules.main_contract_sync import normalize_contract
-        except ImportError:
+
+            fetch_realtime = ak_api("futures_zh_realtime")
+        except (ImportError, AttributeError) as e:
+            logger.warning(f"新浪实时行情接口不可用，跳过主力合约补种: {e}")
             return {}
 
         name_map = {
@@ -260,7 +265,7 @@ class CommodityService:
             if not name:
                 continue
             try:
-                df = ak.futures_zh_realtime(symbol=name)
+                df = fetch_realtime(symbol=name)
             except Exception as e:
                 logger.warning(f"新浪获取 {symbol}({name}) 行情失败: {e}")
                 continue

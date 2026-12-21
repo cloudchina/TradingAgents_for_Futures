@@ -493,15 +493,15 @@ class NewsHub:
 
     def collect_flash(self, progress: ProgressFn = None) -> Dict:
         """归档三源快讯（接口只返回最新数据，需每日执行）。"""
-        import akshare as ak
+        from core.akshare_compat import ak_api
 
         stat = {"source": "flash", "fetched": 0, "inserted": 0, "failed_sources": 0}
         conn = self.connect()
         try:
             tasks = (
-                ("财联社", lambda: self._parse_cls(ak.stock_info_global_cls(symbol="全部"))),
-                ("东方财富", lambda: self._parse_em(ak.stock_info_global_em())),
-                ("新浪", lambda: self._parse_sina(ak.stock_info_global_sina())),
+                ("财联社", lambda: self._parse_cls(ak_api("stock_info_global_cls")(symbol="全部"))),
+                ("东方财富", lambda: self._parse_em(ak_api("stock_info_global_em")())),
+                ("新浪", lambda: self._parse_sina(ak_api("stock_info_global_sina")())),
             )
             for index, (name, loader) in enumerate(tasks, start=1):
                 try:

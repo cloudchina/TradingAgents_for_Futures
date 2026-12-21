@@ -17,6 +17,7 @@ import warnings
 from typing import Dict, List, Optional, Tuple
 from loguru import logger
 
+from core.akshare_compat import ak_api
 from modules.progress import ProgressReporter
 from modules import variety_catalog
 # 注：全部技术指标（MA/EMA/ATR/RSI/MACD/布林带/KDJ/CCI/OBV 等）均使用 pandas/numpy 实现，
@@ -270,7 +271,7 @@ class TechnicalDataUpdater(ProgressReporter):
                 end_str = end.strftime('%Y%m%d')
 
                 time.sleep(random.uniform(0.5, 1))
-                df = ak.get_futures_daily(start_date=start_str, end_date=end_str, market=exchange)
+                df = ak_api("get_futures_daily")(start_date=start_str, end_date=end_str, market=exchange)
                 
                 if df is not None and not df.empty:
                     # 筛选该品种的数据

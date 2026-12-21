@@ -18,6 +18,7 @@ import requests
 from typing import Dict, List, Optional, Tuple
 from loguru import logger
 
+from core.akshare_compat import ak_api
 from modules.progress import ProgressReporter
 from modules import variety_catalog
 
@@ -484,8 +485,8 @@ class TermStructureUpdater(ProgressReporter):
         df = None
         has_fallback = exchange['market'] == 'DCE'
         try:
-            df = ak.get_futures_daily(start_date=start_date, end_date=end_date,
-                                      market=exchange['market'])
+            df = ak_api("get_futures_daily")(start_date=start_date, end_date=end_date,
+                                             market=exchange['market'])
             if df is None or df.empty:
                 df = None
                 logger.warning(f"{exchange['name']}: 官网接口返回空数据")

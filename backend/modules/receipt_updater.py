@@ -5,10 +5,11 @@
 
 数据来源：不再使用东财“库存”接口（futures_inventory_em，该接口返回的是库存而非仓单），
 改为各交易所官方“仓单日报”：
-  - 上期所: ak.futures_shfe_warehouse_receipt(date)   -> {中文品种名: DataFrame}
+  - 上期所: ak.futures_warehouse_receipt_shfe(date)   -> {中文品种名: DataFrame}
   - 大商所: ak.futures_warehouse_receipt_dce(date)    -> DataFrame
   - 郑商所: ak.futures_warehouse_receipt_czce(date)   -> {品种代码: DataFrame}
-  - 广期所: ak.futures_gfex_warehouse_receipt(date)   -> {品种代码: DataFrame}
+  - 广期所: ak.futures_warehouse_receipt_gfex(date)   -> {品种代码: DataFrame}
+  （上期所/广期所旧版 akshare 为 futures_shfe/gfex_warehouse_receipt，由 ak_api 兼容）
 
 每个交易日取该品种全部交割仓库的“今日仓单量 / 当日增减”合计后入库。
 历史最早仅回补近若干交易日（交易所官网通常仅提供近期文件），支持增量更新。
@@ -20,6 +21,7 @@ from datetime import datetime, timedelta
 import time
 import random
 from typing import Dict, List, Optional, Tuple
+from core.akshare_compat import ak_api
 from modules.progress import ProgressReporter
 from modules import variety_catalog
 from loguru import logger
@@ -289,7 +291,7 @@ class ReceiptDataUpdater(ProgressReporter):
 
     def _parse_shfe(self, date_compact: str) -> Dict[str, Dict[str, float]]:
         """上期所仓单日报 dict（键为中文品种名）：按短名规则匹配到品种代码并求和"""
-        big = ak.futures_shfe_warehouse_receipt(date=date_compact)
+        big = ak_api("futures_shfe_warehouse_receipt")(date=date_compact)
         if not big:
             return {}
 
@@ -322,7 +324,7 @@ class ReceiptDataUpdater(ProgressReporter):
 
     def _parse_gfex(self, date_compact: str) -> Dict[str, Dict[str, float]]:
         """广期所仓单日报 dict（键为品种代码）"""
-        big = ak.futures_gfex_warehouse_receipt(date=date_compact)
+        big = ak_api("futures_gfex_warehouse_receipt")(date=date_compact)
         if not big:
             return {}
 

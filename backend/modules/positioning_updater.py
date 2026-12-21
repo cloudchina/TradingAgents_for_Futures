@@ -17,6 +17,7 @@ import warnings
 from typing import Dict, List, Optional, Tuple
 from loguru import logger
 
+from core.akshare_compat import ak_api
 from modules.progress import ProgressReporter
 from modules import variety_catalog
 
@@ -665,17 +666,17 @@ class PositioningDataUpdater(ProgressReporter):
             },
             {
                 "name": "官网主接口",
-                "func": ak.futures_dce_position_rank,
+                "func": ak_api("futures_dce_position_rank"),
                 "params": {"date": date} if not symbols else {"date": date, "vars_list": list(symbols)},
             },
             {
                 "name": "官网备用接口",
-                "func": ak.futures_dce_position_rank_other,
+                "func": ak_api("futures_dce_position_rank_other"),
                 "params": {"date": date},
             },
             {
                 "name": "官网排名表接口",
-                "func": ak.get_dce_rank_table,
+                "func": ak_api("get_dce_rank_table"),
                 "params": {"date": date} if not symbols else {"date": date, "vars_list": list(symbols)},
             },
         ]

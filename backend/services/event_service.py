@@ -965,9 +965,9 @@ class EventService:
     def _fetch_intraday_quote(symbol: str) -> Optional[Dict]:
         """盘中报价：优先新浪主连，返回相对昨结的盘中最大偏离幅度。"""
         try:
-            import akshare as ak
+            from core.akshare_compat import ak_api
 
-            frame = ak.futures_zh_spot(
+            frame = ak_api("futures_zh_spot")(
                 symbol=f"{symbol.upper()}0", market="CF", adjust="0"
             )
         except Exception as e:
