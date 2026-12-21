@@ -391,7 +391,7 @@ class PositionService:
         current_hit = code in HIT_CODES
 
         # 跟踪中的命中：质量随强化确认上调，方向概率叠加确认加成
-        active = track if track and track.get("status") != "invalidated" else None
+        active = track if track and track.get("status") not in ("invalidated", "done") else None
         quality, track_view, adjust_pp = quality_base, None, 0.0
         if active:
             confirmed = int(active.get("confirmed") or 0)
@@ -626,6 +626,11 @@ class PositionService:
             track["status"] = "invalidated"
             track["closed_at"] = _now()
             track["closed_reason"] = reason
+        elif track["window_done"]:
+            # 观察窗口已走完：预测完成验证，不再作为「跟踪中」覆盖当前判断
+            track["status"] = "done"
+            track["closed_at"] = _now()
+            track["closed_reason"] = f"观察窗口 {TRACK_HORIZON} 个交易日已走完"
         elif track["confirmed"] > 0:
             track["status"] = "confirmed"
         else:
@@ -737,15 +742,15 @@ class PositionService:
                 result["position"]["code"], result["position"]["bias"],
                 stats_by_symbol.get(symbol, {}), usable_pool,
             )
-            # 1) 已有跟踪：用最新日K验证预测（强化确认 / 失效移除）
+            # 1) 已有跟踪：用最新日K验证预测（强化确认 / 失效移除 / 窗口到期归档）
             track = tracks.get(symbol)
-            if track and track.get("status") != "invalidated":
+            if track and track.get("status") not in ("invalidated", "done"):
                 daily = self._read_csv(self.contract_dir(symbol) / "daily.csv")
                 latest = {"code": result["position"]["code"],
                           "bias": result["position"]["bias"]}
                 track = self._evaluate_track(track, daily, latest)
                 tracks[symbol] = track
-            active = track if track and track.get("status") != "invalidated" else None
+            active = track if track and track.get("status") not in ("invalidated", "done") else None
             # 2) 今天首次命中：新建跟踪记录（一致就继续保留，不再依赖当天是否仍命中）
             if active is None and result["position"]["code"] in HIT_CODES:
                 active = self._new_track(result)

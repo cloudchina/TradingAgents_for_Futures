@@ -166,7 +166,10 @@
               <div class="condition-title">
                 <el-tag v-if="row.track" type="success" size="small" effect="dark">跟踪</el-tag>
                 <el-tag v-else-if="row.hit" type="danger" size="small" effect="dark">命中</el-tag>
-                {{ row.track ? row.track.entry_name : row.position_name }}
+                {{ row.position_name }}
+              </div>
+              <div v-if="trackEntryText(row)" class="condition-desc track-entry">
+                {{ trackEntryText(row) }}
               </div>
               <div class="condition-desc" :title="conditionTitle(row)">
                 {{ row.summary }}
@@ -315,13 +318,14 @@
             <el-col :span="10">
               <div class="panel">
                 <div class="panel-title">
-                  {{ detail.track ? '命中的条件（跟踪中）' : '符合条件' }}
+                  {{ detail.track ? '当前判断（跟踪中）' : '符合条件' }}
                 </div>
                 <div class="panel-strong">
-                  {{ detail.track ? detail.track.entry_name : detail.position.name }}
+                  {{ detail.position.name }}
                 </div>
-                <div v-if="detail.track" class="muted track-current">
-                  当前判断：{{ detail.position.name }}
+                <div v-if="detail.track && detail.track.entry_name !== detail.position.name"
+                     class="muted track-current">
+                  跟踪入场（{{ detail.track.entry_date }}）：{{ detail.track.entry_name }}
                 </div>
                 <ul class="reason-list">
                   <li v-for="(reason, idx) in detail.position.reasons" :key="idx">{{ reason }}</li>
@@ -590,6 +594,13 @@ function conditionTitle(row) {
   return (row.reasons || []).join('\n')
 }
 
+// 跟踪入场形态与当前判断不同时，单独展示入场条件，避免把旧形态误当最新判断
+function trackEntryText(row) {
+  const track = row.track
+  if (!track || !track.entry_name || track.entry_name === row.position_name) return ''
+  return `跟踪入场（${track.entry_date}）：${track.entry_name}`
+}
+
 // 小时K与日K同一天时只显示时间；跨日（夜盘）或滞后时保留日期便于核对
 function hourlyLabel(row) {
   const value = String(row.as_of_hourly || '')
@@ -835,6 +846,9 @@ onBeforeUnmount(() => clearTimeout(pollTimer))
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.track-entry {
+  color: #b88230;
 }
 .quality {
   font-weight: 600;
