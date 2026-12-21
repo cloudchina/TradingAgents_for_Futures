@@ -1126,6 +1126,49 @@ def _range_position(daily_df: pd.DataFrame, time_col: str, params: Params) -> di
 # 汇总入口
 # ---------------------------------------------------------------------------
 
+def check_period_alignment(daily: pd.DataFrame, hourly: pd.DataFrame,
+                           time_col_daily: str = "date",
+                           time_col_hourly: str = "datetime") -> dict:
+    """校验日K与小时K是否覆盖同一段行情，避免两段错位行情拼出反向结论。
+
+    正常只允许一种错位：日K尚未生成当日K线时，小时K领先一个交易时段
+    （盘中或收盘后日K接口延迟）；其余都视为不同步：
+    - 小时K最后时段早于日K最后日期 → 小时K滞后（日K已更新、小时K还是旧缓存）；
+    - 日K最后日期落后于小时K的上一时段 → 日K滞后。
+    """
+    empty = {"ok": False, "daily_last": "", "hourly_last": "", "reason": "日K或60分钟K为空"}
+    if daily is None or daily.empty or hourly is None or hourly.empty:
+        return empty
+    d_ts = pd.to_datetime(daily[time_col_daily].astype(str), errors="coerce").dropna()
+    h_ts = pd.to_datetime(hourly[time_col_hourly].astype(str), errors="coerce").dropna()
+    if d_ts.empty or h_ts.empty:
+        return {**empty, "reason": "时间列无法解析"}
+
+    d_last = d_ts.dt.date.max()
+    h_last_ts = h_ts.max()
+    # 日K按交易日（日盘日期）对齐：夜盘K线时间戳会跨到下一自然日甚至节假日后，
+    # 用全量日期会把一段正常的夜盘误判成日K滞后，因此只统计日盘时段（09:00-15:59）。
+    day_mask = (h_ts.dt.hour >= 9) & (h_ts.dt.hour <= 15)
+    day_sessions = sorted(set(h_ts[day_mask].dt.date))
+    if not day_sessions:
+        return {**empty, "reason": "60分钟K缺少日盘时段数据"}
+    h_last = day_sessions[-1]
+    h_prev = day_sessions[-2] if len(day_sessions) >= 2 else h_last
+
+    if h_last < d_last:
+        ok, reason = False, f"60分钟K最后 {h_last}，早于日K最后 {d_last}"
+    elif d_last < h_prev:
+        ok, reason = False, f"日K最后 {d_last}，落后于60分钟K（已到 {h_last}）"
+    else:
+        ok, reason = True, ""
+    return {
+        "ok": ok,
+        "daily_last": str(d_last),
+        "hourly_last": h_last_ts.strftime("%Y-%m-%d %H:%M:%S"),
+        "reason": reason,
+    }
+
+
 def judge_position(daily_df: pd.DataFrame, hourly_df: pd.DataFrame,
                    params: Params | None = None,
                    time_col_daily: str = "date",
@@ -1180,8 +1223,15 @@ def judge_prepared(daily: pd.DataFrame, hourly: pd.DataFrame,
 
 def analyze_variety(symbol: str, name: str, daily_df: pd.DataFrame, hourly_df: pd.DataFrame,
                     contract: str = "", params: Params | None = None) -> dict:
-    """单品种完整分析结果（含元信息），可直接序列化为 JSON。"""
+    """单品种完整分析结果（含元信息），可直接序列化为 JSON。
+
+    日K与60分钟K不同步时直接报错：位置规则依赖小时K的近端动量，
+    混用「日K已更新 / 小时K还是旧缓存」会给出与实际相反的形态。
+    """
     p = params or Params()
+    sync = check_period_alignment(daily_df, hourly_df)
+    if not sync["ok"]:
+        raise ValueError(f"日K/60分钟K 数据不同步：{sync['reason']}")
     result = judge_position(daily_df, hourly_df, p)
     return {
         "symbol": symbol.upper(),

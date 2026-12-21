@@ -113,6 +113,9 @@
         <template #title>
           {{ failedList.length }} 个品种判断失败：{{ failedList.join('、') }}
         </template>
+        <div class="failed-reasons">
+          <div v-for="(reason, sym) in snapshot.failed" :key="sym">{{ sym }}：{{ reason }}</div>
+        </div>
       </el-alert>
 
       <el-table
@@ -237,9 +240,14 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="数据时间" width="110">
+        <el-table-column label="数据时间（日 / 时）" width="130">
           <template #default="{ row }">
-            <span class="muted">{{ row.as_of_daily }}</span>
+            <div class="asof-cell">
+              <span>{{ row.as_of_daily }}</span>
+              <span :class="['asof-hourly', hourlyBehind(row) ? 'asof-behind' : '']">
+                时 {{ hourlyLabel(row) }}
+              </span>
+            </div>
           </template>
         </el-table-column>
 
@@ -297,6 +305,9 @@
             </el-tag>
             <span class="detail-close">
               收盘 {{ detail.close.daily }} / {{ detail.close.hourly }}（日 / 时）
+            </span>
+            <span class="detail-close">
+              数据截至 {{ detail.as_of.daily }} / {{ detail.as_of.hourly }}（日 / 时）
             </span>
           </div>
 
@@ -579,6 +590,21 @@ function conditionTitle(row) {
   return (row.reasons || []).join('\n')
 }
 
+// 小时K与日K同一天时只显示时间；跨日（夜盘）或滞后时保留日期便于核对
+function hourlyLabel(row) {
+  const value = String(row.as_of_hourly || '')
+  if (!value) return '—'
+  const date = value.slice(0, 10)
+  const time = value.slice(11, 16)
+  return date === String(row.as_of_daily || '').slice(0, 10) ? time : `${date.slice(5)} ${time}`
+}
+
+function hourlyBehind(row) {
+  const daily = String(row.as_of_daily || '').slice(0, 10)
+  const hourly = String(row.as_of_hourly || '').slice(0, 10)
+  return Boolean(daily && hourly && hourly < daily)
+}
+
 function scopeText(p) {
   if (p.scope === 'self') return '本品种历史同形态'
   if (p.scope === 'pool') return '全品种同形态'
@@ -728,6 +754,25 @@ onBeforeUnmount(() => clearTimeout(pollTimer))
 }
 .failed-alert {
   margin-bottom: 12px;
+}
+.failed-reasons {
+  max-height: 150px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.asof-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.asof-hourly {
+  color: #a8abb2;
+}
+.asof-behind {
+  color: #f56c6c;
+  font-weight: 600;
 }
 .position-table {
   cursor: pointer;

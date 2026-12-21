@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -35,6 +36,7 @@ from modules.position_judge import (
     _jsonable,
     add_indicators,
     analyze_variety,
+    check_period_alignment,
     judge_prepared,
     plot_position_chart,
     prepare_kline,
@@ -48,6 +50,8 @@ MIN_RELIABLE_SAMPLES = 8
 DEFAULT_BACKTEST_BARS = 250
 # 日K全量起始日（首次建库）
 DAILY_START = "20180101"
+# 单次刷新内行情接口的重试次数（新浪偶发超时/限流）
+FETCH_ATTEMPTS = 3
 
 # ---- 命中跟踪（当天命中后继续验证预测是否兑现）----
 TRACK_HORIZON = 5           # 观察窗口：5 个交易日
@@ -160,9 +164,56 @@ class PositionService:
         except Exception:
             return False
 
+    @staticmethod
+    def _with_retry(label: str, fn, attempts: int = FETCH_ATTEMPTS):
+        """行情接口偶发超时/限流：重试后仍失败才判定为失败。"""
+        last_err: Optional[Exception] = None
+        for i in range(attempts):
+            try:
+                return fn()
+            except Exception as e:
+                last_err = e
+                if i + 1 < attempts:
+                    time.sleep(0.6 * (i + 1))
+        raise RuntimeError(f"{label}重试{attempts}次仍失败: {str(last_err)[:100]}")
+
+    def _refresh_hourly(self, symbol: str, daily: pd.DataFrame,
+                        hourly_path: Path) -> pd.DataFrame:
+        """刷新60分钟K，并确保它与日K覆盖同一段行情。
+
+        日K已更新、小时K还是旧缓存时，1a/1b 这类依赖小时近端动量的规则会给出
+        与实际相反的结论（例如小时K早已站上5EMA/20EMA却仍判「空头加速」）。
+        因此这里宁可让该品种刷新失败，也不允许混用两段行情。
+        """
+        reason = "接口未返回数据"
+        for i in range(FETCH_ATTEMPTS):
+            err = ""
+            try:
+                df = self._fetch_hourly(symbol)
+                self._write_csv(df, hourly_path)
+            except Exception as e:
+                err = str(e)[:100]
+                logger.warning(f"{symbol} 60分钟K获取失败（第{i + 1}次）: {err}")
+                df = self._read_csv(hourly_path)
+            if df is not None and not df.empty:
+                sync = check_period_alignment(daily, df)
+                if sync["ok"]:
+                    if err:
+                        logger.warning(f"{symbol} 60分钟K获取失败，改用与日K同步的本地缓存")
+                    return df
+                reason = sync["reason"]
+            elif err:
+                reason = f"获取失败（{err}）"
+            if i + 1 < FETCH_ATTEMPTS:
+                time.sleep(0.8 * (i + 1))
+        raise RuntimeError(f"日K/60分钟K 数据不同步：{reason}，已跳过判断")
+
     def ensure_data(self, symbol: str, fetch: bool = True,
                     force: bool = False) -> Tuple[pd.DataFrame, pd.DataFrame]:
-        """确保本地有该品种日K/60分钟K，返回 (daily, hourly)。"""
+        """确保本地有该品种日K/60分钟K，返回 (daily, hourly)。
+
+        两个周期必须同步：任意一个滞后都会让判断失真，直接报错交给上层计入失败。
+        """
         symbol = symbol.upper()
         cdir = self.contract_dir(symbol)
         cdir.mkdir(parents=True, exist_ok=True)
@@ -173,25 +224,25 @@ class PositionService:
             # 日K：当天已有数据则跳过，减少接口请求
             if force or not self._daily_is_fresh(daily_path):
                 try:
-                    df = self._fetch_daily(symbol)
+                    df = self._with_retry(f"{symbol} 日K", lambda: self._fetch_daily(symbol))
                     self._write_csv(df, daily_path)
                 except Exception as e:
                     if not daily_path.exists():
                         raise RuntimeError(f"日K获取失败: {str(e)[:80]}")
                     logger.warning(f"{symbol} 日K获取失败，改用本地缓存: {str(e)[:80]}")
-            # 60分钟K：盘中会持续变化，每次都刷新
-            try:
-                df = self._fetch_hourly(symbol)
-                self._write_csv(df, hourly_path)
-            except Exception as e:
-                if not hourly_path.exists():
-                    raise RuntimeError(f"60分钟K获取失败: {str(e)[:80]}")
-                logger.warning(f"{symbol} 60分钟K获取失败，改用本地缓存: {str(e)[:80]}")
-
-        daily = self._read_csv(daily_path)
-        hourly = self._read_csv(hourly_path)
-        if daily is None or hourly is None:
-            raise RuntimeError("缺少本地行情数据，请先刷新")
+            daily = self._read_csv(daily_path)
+            if daily is None or daily.empty:
+                raise RuntimeError("日K数据为空，请先刷新")
+            # 60分钟K：每次都刷新，且必须与日K对齐
+            hourly = self._refresh_hourly(symbol, daily, hourly_path)
+        else:
+            daily = self._read_csv(daily_path)
+            hourly = self._read_csv(hourly_path)
+            if daily is None or hourly is None:
+                raise RuntimeError("缺少本地行情数据，请先刷新")
+            sync = check_period_alignment(daily, hourly)
+            if not sync["ok"]:
+                raise RuntimeError(f"日K/60分钟K 数据不同步：{sync['reason']}，请刷新")
 
         meta = {
             "symbol": symbol,

@@ -55,7 +55,7 @@ def get_position_detail(symbol: str) -> Dict[str, Any]:
     """
     try:
         return position_service.get_detail(symbol)
-    except (FileNotFoundError, RuntimeError) as e:
+    except (FileNotFoundError, RuntimeError, ValueError) as e:
         logger.warning(f"位置详情缺少数据 {symbol}: {e}")
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -65,7 +65,7 @@ def get_position_chart(symbol: str, refresh: bool = False) -> FileResponse:
     """该品种的日K/60分钟K复盘图（首次访问时生成并缓存）。"""
     try:
         path = position_service.get_chart(symbol, refresh=refresh)
-    except (FileNotFoundError, RuntimeError) as e:
+    except (FileNotFoundError, RuntimeError, ValueError) as e:
         raise HTTPException(status_code=404, detail=f"暂无可绘制数据: {e}")
     except Exception as e:
         logger.exception(f"生成位置图失败 {symbol}: {e}")
