@@ -4,7 +4,8 @@ horizon 与 recency 都是**交易日**语义，不能用自然日近似：
 - 周五的 5 日窗口跨 2 个周末，实际要 9 个自然日；
 - 国庆/春节会跨 10+ 自然日，用自然日算会系统性错配。
 
-数据源：akshare `tool_trade_date_hist_sina`（上交所历史交易日，含未来一年的已公布日历）。
+数据源：akshare 上交所历史交易日（旧版 tool_trade_date_hist_sina /
+新版 calendar_trade_date_hist_sina，由 ak_api 兼容）。
 本地缓存：<MEMORY_DIR>/trade_calendar.json，缓存已覆盖到未来则不再联网（一年一次足够）。
 联网失败时：有缓存用缓存，无缓存退化到"跳过周末的自然日近似"并标记 degraded。
 """
@@ -25,9 +26,9 @@ CALENDAR_FILE = "trade_calendar.json"
 
 def _default_fetcher() -> List[str]:
     """默认数据源：akshare 上交所历史交易日。"""
-    import akshare as ak  # 延迟导入，避免无网络环境下的启动开销
+    from core.akshare_compat import ak_api  # 延迟导入，避免无网络环境下的启动开销
 
-    df = ak.tool_trade_date_hist_sina()
+    df = ak_api("tool_trade_date_hist_sina")()
     days = sorted({str(d)[:10] for d in df["trade_date"].tolist()})
     return days
 

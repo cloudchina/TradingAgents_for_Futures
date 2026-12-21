@@ -130,9 +130,10 @@ class PositionService:
 
     def _fetch_hourly(self, symbol: str) -> pd.DataFrame:
         """主连60分钟K（新浪分钟线，仅提供近约 1000 根）。"""
-        import akshare as ak
+        from core.akshare_compat import ak_api
 
-        df = ak.futures_zh_minute_sina(symbol=f"{symbol}0", period="60")
+        fetch = ak_api("futures_zh_minute_sina")
+        df = fetch(symbol=f"{symbol}0", period="60")
         if df is None or df.empty:
             raise RuntimeError("60分钟K接口返回空数据")
         return df[["datetime", "open", "high", "low", "close", "volume"]].copy()
@@ -186,6 +187,7 @@ class PositionService:
         因此这里宁可让该品种刷新失败，也不允许混用两段行情。
         """
         reason = "接口未返回数据"
+        last_err = ""
         for i in range(FETCH_ATTEMPTS):
             err = ""
             try:
@@ -193,6 +195,7 @@ class PositionService:
                 self._write_csv(df, hourly_path)
             except Exception as e:
                 err = str(e)[:100]
+                last_err = err
                 logger.warning(f"{symbol} 60分钟K获取失败（第{i + 1}次）: {err}")
                 df = self._read_csv(hourly_path)
             if df is not None and not df.empty:
@@ -206,7 +209,9 @@ class PositionService:
                 reason = f"获取失败（{err}）"
             if i + 1 < FETCH_ATTEMPTS:
                 time.sleep(0.8 * (i + 1))
-        raise RuntimeError(f"日K/60分钟K 数据不同步：{reason}，已跳过判断")
+        # 把接口错误一并带到页面失败提示，便于直接定位（如 akshare 接口改名）
+        detail = f"{reason}；60分钟K获取失败（{last_err}）" if last_err else reason
+        raise RuntimeError(f"日K/60分钟K 数据不同步：{detail}，已跳过判断")
 
     def ensure_data(self, symbol: str, fetch: bool = True,
                     force: bool = False) -> Tuple[pd.DataFrame, pd.DataFrame]:

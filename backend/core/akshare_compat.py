@@ -1,17 +1,19 @@
 """akshare 接口名兼容
 
-akshare 1.20.44 起批量重命名了部分接口并直接删除旧名，本地与云端安装的版本
-可能不同（云端已升级、本地仍是旧版）。这里统一按「新名优先、旧名兜底」解析，
-避免升级后取数链路因 AttributeError 静默失效。
+akshare 1.20.44 起分批重命名了部分接口并直接删除旧名（实时行情在 1.20.44，
+分钟K/交易日历在后续版本），本地与云端安装的版本可能不同。
+这里统一按「新名优先、旧名兜底」解析，避免升级后取数链路因 AttributeError
+静默失效。
 
 重命名对照：https://akshare.akfamily.xyz/changelog.html
 """
 from typing import Any, Callable
 
-# 旧名 -> 新名（akshare 1.20.44）
+# 旧名 -> 新名（1.20.44 起陆续更名）
 _RENAMES = {
     "futures_zh_realtime": "futures_zh_realtime_sina",
     "futures_zh_spot": "futures_zh_contract_realtime_sina",
+    "futures_zh_minute_sina": "futures_zh_min_sina",
     "stock_info_global_cls": "stock_news_global_cls",
     "stock_info_global_em": "stock_news_global_em",
     "stock_info_global_sina": "stock_news_global_sina",
@@ -21,6 +23,7 @@ _RENAMES = {
     "futures_dce_position_rank": "futures_position_rank_dce",
     "futures_dce_position_rank_other": "futures_position_rank_other_dce",
     "get_dce_rank_table": "futures_rank_table_dce",
+    "tool_trade_date_hist_sina": "calendar_trade_date_hist_sina",
 }
 
 
