@@ -43,6 +43,10 @@ class EmailService:
                 "SMTP_* 未完整配置 (HOST/USER/PASSWORD/TO，写入 backend/.env)，auto_email 将不可用"
             )
 
+    def send_text(self, subject: str, body: str) -> bool:
+        """通用纯文本邮件（盯盘提醒复用，不带附件）。"""
+        return self.send_analysis_report(subject=subject, body=body)
+
     def send_analysis_report(
         self,
         subject: str,

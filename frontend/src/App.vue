@@ -34,7 +34,14 @@
             <span>分析结果</span>
           </el-menu-item>
           <el-menu-item index="/position">
-            <el-icon><Aim /></el-icon>
+            <el-badge
+              :value="monitorUnread"
+              :hidden="!monitorUnread"
+              :max="9"
+              class="menu-badge"
+            >
+              <el-icon><Aim /></el-icon>
+            </el-badge>
             <span>趋势关键位置</span>
           </el-menu-item>
           <el-menu-item index="/events">
@@ -74,7 +81,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElNotification } from 'element-plus'
 import SystemStatus from '@/components/SystemStatus.vue'
-import { eventApi } from '@/api'
+import { eventApi, positionMonitorApi } from '@/api'
 
 const route = useRoute()
 const router = useRouter()
@@ -82,6 +89,8 @@ const activeMenu = computed(() => route.path)
 
 const unreadAlerts = ref(0)
 const shownAlerts = new Set()
+const monitorUnread = ref(0)
+const shownMonitorAlerts = new Set()
 let alertTimer = null
 
 async function pollAlerts() {
@@ -115,9 +124,46 @@ async function pollAlerts() {
   }
 }
 
+// 人工盯盘提醒：证伪/预警/数据异常先由后端持久化，前端只负责弹窗与角标
+async function pollMonitorAlerts() {
+  try {
+    const res = await positionMonitorApi.listAlerts({ unread: 1, limit: 10 })
+    monitorUnread.value = res.unread || 0
+    const fresh = (res.alerts || []).filter((item) => !shownMonitorAlerts.has(item.id))
+    fresh.slice(0, 3).forEach((alert) => {
+      shownMonitorAlerts.add(alert.id)
+      const isFalsified = ['falsified', 'falsified_late'].includes(alert.level)
+      const instance = ElNotification({
+        title: isFalsified ? '盯盘证伪提醒' : '盯盘提醒',
+        message: alert.title,
+        type: isFalsified ? 'error' : 'warning',
+        duration: 0,
+        onClick: () => {
+          instance.close()
+          router.push('/position')
+        },
+        onClose: async () => {
+          try {
+            await positionMonitorApi.readAlerts({ ids: [alert.id] })
+            monitorUnread.value = Math.max(0, monitorUnread.value - 1)
+          } catch (e) {
+            // 标记已读失败不影响下次轮询
+          }
+        },
+      })
+    })
+  } catch (e) {
+    // 轮询失败忽略，下次继续
+  }
+}
+
 onMounted(() => {
   pollAlerts()
-  alertTimer = setInterval(pollAlerts, 60000)
+  pollMonitorAlerts()
+  alertTimer = setInterval(() => {
+    pollAlerts()
+    pollMonitorAlerts()
+  }, 60000)
 })
 
 onBeforeUnmount(() => {

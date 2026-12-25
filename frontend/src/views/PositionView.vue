@@ -1,7 +1,9 @@
 <template>
   <div class="position-view">
-    <!-- 概览 -->
-    <el-row :gutter="16" class="overview-row">
+    <el-tabs v-model="activeTab" class="position-tabs">
+      <el-tab-pane label="全品种快照" name="snapshot">
+        <!-- 概览 -->
+        <el-row :gutter="16" class="overview-row">
       <el-col :span="6">
         <el-card shadow="hover">
           <template #header><span>🎯 命中形态</span></template>
@@ -65,6 +67,12 @@
               <el-option label="中" value="中" />
               <el-option label="弱" value="弱" />
             </el-select>
+            <el-select v-model="proofFilter" placeholder="证伪状态" clearable style="width: 120px">
+              <el-option label="已证伪" value="falsified" />
+              <el-option label="预警" value="weakened" />
+              <el-option label="成立" value="active" />
+              <el-option label="无假设" value="none" />
+            </el-select>
             <el-select v-model="minProb" placeholder="概率筛选" clearable style="width: 120px">
               <el-option label="概率 ≥ 50%" :value="50" />
               <el-option label="概率 ≥ 60%" :value="60" />
@@ -118,6 +126,18 @@
         </div>
       </el-alert>
 
+      <el-alert
+        v-if="stats.falsified"
+        type="error"
+        :closable="false"
+        show-icon
+        class="failed-alert"
+      >
+        <template #title>
+          已证伪 {{ stats.falsified }} 个品种：证伪只作用于假设周期，点击品种查看证据链与动作建议
+        </template>
+      </el-alert>
+
       <el-table
         v-loading="loading"
         :data="filteredItems"
@@ -157,6 +177,19 @@
                 时 {{ row.hourly_trend }}
               </el-tag>
             </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="证伪状态" width="122">
+          <template #default="{ row }">
+            <el-tooltip :content="proofTooltip(row)" placement="top">
+              <div class="proof-tag-cell">
+                <el-tag size="small" :type="proofMeta(row).type" effect="dark">
+                  {{ proofMeta(row).label }}
+                </el-tag>
+                <span class="proof-tf">{{ proofMeta(row).tf }}</span>
+              </div>
+            </el-tooltip>
           </template>
         </el-table-column>
 
@@ -276,7 +309,13 @@
         本品种样本少于 8 次时自动改用全品种同形态样本。
         60 分钟K仅能取到近一年左右，历史较短，结果仅供参考。
       </div>
-    </el-card>
+      </el-card>
+      </el-tab-pane>
+
+      <el-tab-pane label="我的盯盘" name="monitor" lazy>
+        <PositionMonitor :symbols="snapshot.items" />
+      </el-tab-pane>
+    </el-tabs>
 
     <!-- 品种详情：形态说明 + 复盘图 -->
     <el-drawer
@@ -312,6 +351,11 @@
             <span class="detail-close">
               数据截至 {{ detail.as_of.daily }} / {{ detail.as_of.hourly }}（日 / 时）
             </span>
+          </div>
+
+          <div class="panel">
+            <div class="panel-title">趋势假设与证伪</div>
+            <TrendProofPanel :proof="detail.proof" />
           </div>
 
           <el-row :gutter="16" class="detail-row">
@@ -457,11 +501,14 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { positionApi } from '@/api'
+import PositionMonitor from '@/components/PositionMonitor.vue'
+import TrendProofPanel from '@/components/TrendProofPanel.vue'
 
+const activeTab = ref('snapshot')
 const snapshot = ref({
   generated_at: null,
   horizon: 5,
-  stats: { total: 0, hit: 0, bull: 0, bear: 0, range: 0 },
+  stats: { total: 0, hit: 0, bull: 0, bear: 0, range: 0, falsified: 0, weakened: 0 },
   items: [],
   failed: {},
 })
@@ -471,6 +518,7 @@ const task = ref(null)
 const keyword = ref('')
 const biasFilter = ref('')
 const qualityFilter = ref('')
+const proofFilter = ref('')
 const minProb = ref(null)
 const onlyHit = ref(true)
 
@@ -482,16 +530,19 @@ const currentSymbol = ref('')
 
 let pollTimer = null
 
-const stats = computed(() => snapshot.value.stats || { total: 0, hit: 0, bull: 0, bear: 0, range: 0 })
+const stats = computed(() => snapshot.value.stats || { total: 0, hit: 0, bull: 0, bear: 0, range: 0, falsified: 0 })
 const failedList = computed(() => Object.keys(snapshot.value.failed || {}))
 
 const filteredItems = computed(() => {
   const kw = keyword.value.trim().toUpperCase()
   const minProbValue = minProb.value > 0 ? minProb.value : 0
+  // 选择「证伪状态」时忽略「仅看命中」，避免未命中但已证伪的品种被隐藏
+  const onlyHitEnabled = onlyHit.value && !proofFilter.value
   return (snapshot.value.items || []).filter((row) => {
-    if (onlyHit.value && !row.hit) return false
+    if (onlyHitEnabled && !row.hit) return false
     if (biasFilter.value && row.bias !== biasFilter.value) return false
     if (qualityFilter.value && row.quality !== qualityFilter.value) return false
+    if (proofFilter.value && (row.proof_status || 'none') !== proofFilter.value) return false
     if (minProbValue) {
       // 概率筛选针对列表里展示的「后续走势概率」；无样本的品种不满足阈值
       if (!row.probability?.samples) return false
@@ -557,7 +608,41 @@ function biasColor(bias) {
 }
 
 function rowClassName({ row }) {
+  if (row.proof_status === 'falsified') return 'hit-row falsified-row'
   return row.hit ? 'hit-row' : ''
+}
+
+const PROOF_META = {
+  active: { label: '成立', type: 'success' },
+  weakened: { label: '预警', type: 'warning' },
+  falsified: { label: '已证伪', type: 'danger' },
+  expired: { label: '已过期', type: 'info' },
+  none: { label: '无假设', type: 'info' },
+}
+const PROOF_TF = { daily: '日K', hourly: '小时K' }
+const PROOF_DIR = { long: '多', short: '空' }
+
+function proofMeta(row) {
+  const status = row.proof_status || 'none'
+  const meta = PROOF_META[status] || PROOF_META.none
+  const timeframe = row.proof_timeframe ? PROOF_TF[row.proof_timeframe] || row.proof_timeframe : ''
+  const direction = row.proof_direction ? PROOF_DIR[row.proof_direction] || row.proof_direction : ''
+  return {
+    ...meta,
+    tf: timeframe ? `${timeframe}${direction}` : '—',
+  }
+}
+
+function proofTooltip(row) {
+  const proof = row.proof || {}
+  const hyp = proof.hypothesis || {}
+  const action = proof.action || {}
+  const lines = [row.proof_summary || '无趋势假设']
+  if (hyp.established_at) lines.push(`成立：${hyp.established_at}${hyp.established_close != null ? ` @ ${hyp.established_close}` : ''}`)
+  if (hyp.falsified_at) lines.push(`证伪：${hyp.falsified_at}`)
+  if (proof.evidence_strength) lines.push(`证据强度：${proof.evidence_strength}`)
+  if (action.label) lines.push(`动作建议：${action.label}${action.reverse_ready ? '（反手条件已满足）' : ''}`)
+  return lines.join('\n')
 }
 
 function pct(value) {
@@ -790,6 +875,25 @@ onBeforeUnmount(() => clearTimeout(pollTimer))
 }
 .position-table :deep(.hit-row) {
   background: #fdf6ec;
+}
+.position-table :deep(.falsified-row) {
+  background: #fef0f0;
+}
+.position-tabs {
+  margin-top: -8px;
+}
+.position-tabs :deep(.el-tabs__header) {
+  margin-bottom: 12px;
+}
+.proof-tag-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+}
+.proof-tf {
+  font-size: 11px;
+  color: #909399;
 }
 .symbol-cell {
   display: flex;

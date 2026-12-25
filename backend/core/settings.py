@@ -59,6 +59,45 @@ class Settings(BaseSettings):
         default="19:30", description="趋势关键位置每日刷新时间 HH:MM"
     )
 
+    # 人工定向盯盘（趋势证伪监督，见设计文档第 11~12 章）
+    POSITION_MONITOR_ENABLED: bool = Field(
+        default=True, description="是否启动人工盯盘调度"
+    )
+    POSITION_MONITOR_INTERVAL_MINUTES: int = Field(
+        default=5, description="交易时段盯盘轮询间隔（分钟，按整点网格对齐）"
+    )
+    POSITION_MONITOR_SESSION_WINDOWS: str = Field(
+        default="09:00-15:00,21:00-02:30",
+        description="交易时段窗口：日盘 09:00-15:00、夜盘 21:00-次日02:30；开始计入、结束暂停",
+    )
+    POSITION_MONITOR_ALERT_CHANNELS: str = Field(
+        default="inapp,email", description="提醒渠道：inapp 站内 / email 邮件（webhook 预留）"
+    )
+    POSITION_MONITOR_DEFAULT_ACTION_MODE: str = Field(
+        default="notify", description="新建盯盘项默认动作模式：notify / auto_close / auto_reverse"
+    )
+    POSITION_MONITOR_DEFAULT_REVERSE_MODE: str = Field(
+        default="conservative", description="默认反手策略：conservative / immediate"
+    )
+    POSITION_MONITOR_AUTO_EXECUTE_ENABLED: bool = Field(
+        default=False, description="自动执行总闸；关闭时即使单项选择 auto_* 也只生成指令与提醒"
+    )
+    POSITION_MONITOR_EXECUTION_ADAPTER: str = Field(
+        default="signal", description="执行适配器：signal（仅指令）/ paper（模拟台账）/ live（二期，未实现）"
+    )
+    POSITION_MONITOR_WEAKENED_ALERT: bool = Field(
+        default=False, description="预警（单影线/破5或10EMA）是否也推送提醒"
+    )
+    POSITION_MONITOR_ALLOW_OUTSIDE_SESSION_EXECUTE: bool = Field(
+        default=False, description="非交易时段证伪是否允许立即执行（默认仅提醒/挂起）"
+    )
+    POSITION_MONITOR_ACTION_RETRY: int = Field(
+        default=3, description="动作执行失败重试次数（一期 Signal/Paper 预留）"
+    )
+    POSITION_MONITOR_STALE_MINUTES: int = Field(
+        default=30, description="超过该分钟数未成功评估，页面标记数据延迟"
+    )
+
     # 每日数据更新：19:00 逐模块串行增量（只补缺失日期），与位置刷新、AI 分析错峰
     DATA_UPDATE_SCHEDULE_ENABLED: bool = Field(
         default=True, description="启动时自动拉起每日数据更新调度"

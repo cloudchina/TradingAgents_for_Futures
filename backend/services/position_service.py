@@ -42,6 +42,7 @@ from modules.position_judge import (
     prepare_kline,
 )
 from services.commodity_service import commodity_service
+from services.trend_proof_service import trend_proof_service
 
 # 后续走势概率的默认观察窗口（交易日）与最小可信样本数
 DEFAULT_HORIZON = 5
@@ -94,6 +95,7 @@ class PositionService:
         self._tasks: Dict[str, dict] = {}
         self._active: Optional[str] = None
         self._lock = threading.Lock()
+        self.proof_service = trend_proof_service
 
     # ------------------------------------------------------------------ 路径
 
@@ -389,6 +391,9 @@ class PositionService:
         code = pos["code"]
         quality_base = pos["quality"] or ""
         current_hit = code in HIT_CODES
+        proof = result.get("proof") or {}
+        hyp = proof.get("hypothesis") or {}
+        action = proof.get("action") or {}
 
         # 跟踪中的命中：质量随强化确认上调，方向概率叠加确认加成
         active = track if track and track.get("status") not in ("invalidated", "done") else None
@@ -434,6 +439,12 @@ class PositionService:
             "levels": pos.get("levels") or {},
             "probability": probability,
             "track": track_view,
+            "proof_status": proof.get("status") or "none",
+            "proof_timeframe": hyp.get("timeframe"),
+            "proof_direction": hyp.get("direction"),
+            "proof_action": action.get("code") or "NONE",
+            "proof_summary": proof.get("summary") or "",
+            "proof": proof or None,
         }
 
     def get_snapshot(self) -> dict:
@@ -443,7 +454,7 @@ class PositionService:
                 "generated_at": None,
                 "horizon": self.horizon,
                 "stats": {"total": 0, "hit": 0, "tracked": 0, "confirmed": 0,
-                          "bull": 0, "bear": 0, "range": 0},
+                          "bull": 0, "bear": 0, "range": 0, "falsified": 0, "weakened": 0},
                 "items": [],
                 "failed": {},
             }
@@ -455,7 +466,7 @@ class PositionService:
                 "generated_at": None,
                 "horizon": self.horizon,
                 "stats": {"total": 0, "hit": 0, "tracked": 0, "confirmed": 0,
-                          "bull": 0, "bear": 0, "range": 0},
+                          "bull": 0, "bear": 0, "range": 0, "falsified": 0, "weakened": 0},
                 "items": [],
                 "failed": {},
             }
@@ -481,6 +492,8 @@ class PositionService:
             "bull": sum(1 for i in items if i["bias"] == "偏多"),
             "bear": sum(1 for i in items if i["bias"] == "偏空"),
             "range": sum(1 for i in items if i["bias"] == "中性"),
+            "falsified": sum(1 for i in items if i.get("proof_status") == "falsified"),
+            "weakened": sum(1 for i in items if i.get("proof_status") == "weakened"),
         }
         payload = {
             "generated_at": _now(),
@@ -737,15 +750,26 @@ class PositionService:
         # 只刷新部分品种时样本池不完整，禁用跨品种回退
         usable_pool = pool if not symbols else None
         tracks = self._load_tracks()
+        proof_records = self.proof_service.load_records()
         for symbol, result in results.items():
             probability = self._probability(
                 result["position"]["code"], result["position"]["bias"],
                 stats_by_symbol.get(symbol, {}), usable_pool,
             )
+            daily = self._read_csv(self.contract_dir(symbol) / "daily.csv")
+            hourly = self._read_csv(self.contract_dir(symbol) / "60min.csv")
+            # 0) 趋势假设与证伪（日K优先、周期绑定、已收盘K全量扫描）
+            try:
+                contract = self._dominant_contract(symbol, result["contract"])
+                result["proof"] = self.proof_service.evaluate(
+                    proof_records, symbol, result["name"], contract, result, daily, hourly,
+                )
+            except Exception as e:
+                logger.warning(f"{symbol} 趋势证伪评估失败: {e}")
+                result["proof"] = None
             # 1) 已有跟踪：用最新日K验证预测（强化确认 / 失效移除 / 窗口到期归档）
             track = tracks.get(symbol)
             if track and track.get("status") not in ("invalidated", "done"):
-                daily = self._read_csv(self.contract_dir(symbol) / "daily.csv")
                 latest = {"code": result["position"]["code"],
                           "bias": result["position"]["bias"]}
                 track = self._evaluate_track(track, daily, latest)
@@ -757,6 +781,7 @@ class PositionService:
                 tracks[symbol] = active
             items.append(self._item(result, probability, active))
         self._save_tracks(tracks)
+        self.proof_service.save_records(proof_records)
 
         if symbols:
             # 部分刷新：与既有快照合并，避免把其它品种从页面上冲掉
@@ -783,9 +808,10 @@ class PositionService:
 
     @staticmethod
     def _sort_items(items: List[dict]) -> None:
-        """命中形态优先；跟踪中的按确认次数靠前，其次按方向归类、质量从高到低。"""
+        """已证伪优先；命中形态其次；跟踪中的按确认次数靠前，再按方向归类、质量从高到低。"""
         quality_rank = {"强": 3, "中": 2, "弱": 1}
         items.sort(key=lambda i: (
+            i.get("proof_status") != "falsified",
             not i["hit"],
             -int((i.get("track") or {}).get("confirmed") or 0),
             {"偏多": 0, "偏空": 1, "中性": 2}.get(i["bias"], 3),
@@ -911,6 +937,13 @@ class PositionService:
             "avg_return": None,
             "directional": result["position"]["bias"] in ("偏多", "偏空"),
         }
+        proof = item.get("proof") if item else None
+        if proof is None:
+            # 快照早于证伪功能上线时兜底：只读评估，不写 hypotheses.json
+            proof = self.proof_service.evaluate_readonly(
+                symbol, result["name"], self._dominant_contract(symbol, result["contract"]),
+                result, daily, hourly,
+            )
         return {
             "symbol": result["symbol"],
             "name": result["name"],
@@ -921,6 +954,7 @@ class PositionService:
             "position": result["position"],
             "probability": probability,
             "track": item.get("track") if item else None,
+            "proof": proof,
             "generated_at": snapshot.get("generated_at"),
         }
 

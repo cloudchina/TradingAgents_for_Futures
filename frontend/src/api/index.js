@@ -124,6 +124,20 @@ export const positionApi = {
     `/api/position/chart/${symbol}${version ? `?v=${encodeURIComponent(version)}` : ''}`,
 }
 
+// ====== 人工定向盯盘 API（趋势证伪监督） ======
+export const positionMonitorApi = {
+  list: () => api.get('/position/monitors'),
+  precheck: (data) => api.post('/position/monitors/precheck', data),
+  create: (data) => api.post('/position/monitors', data),
+  get: (id) => api.get(`/position/monitors/${id}`),
+  update: (id, data) => api.put(`/position/monitors/${id}`, data),
+  remove: (id) => api.delete(`/position/monitors/${id}`),
+  evaluate: (id, params = {}) => api.post(`/position/monitors/${id}/evaluate`, null, { params }),
+  ack: (id) => api.post(`/position/monitors/${id}/ack`),
+  listAlerts: (params = {}) => api.get('/position/monitor-alerts', { params }),
+  readAlerts: (data = {}) => api.post('/position/monitor-alerts/read', data),
+}
+
 // ====== 事件雷达 API ======
 // 采集与摘要生成都是后台任务，前端轮询 getTask
 export const eventApi = {

@@ -81,6 +81,15 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.error(f"  趋势关键位置定时刷新启动失败（不阻塞启动）: {e}")
 
+    # 【人工定向盯盘】独立 daemon 线程：交易时段按间隔检查已收盘 K，证伪后提醒/生成指令
+    if settings.POSITION_MONITOR_ENABLED:
+        try:
+            from services.position_monitor_scheduler import position_monitor_scheduler
+
+            position_monitor_scheduler.start()
+        except Exception as e:
+            logger.error(f"  人工盯盘调度启动失败（不阻塞启动）: {e}")
+
     # 【数据更新】独立 daemon 线程，默认每日 19:00 逐模块串行增量（只补缺失日期）
     if settings.DATA_UPDATE_SCHEDULE_ENABLED:
         try:

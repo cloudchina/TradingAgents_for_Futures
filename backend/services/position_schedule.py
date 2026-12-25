@@ -104,6 +104,13 @@ class ScheduledPositionRunner:
             f"趋势关键位置定时刷新完成: {payload.get('stats')}，"
             f"失败 {len(payload.get('failed') or {})} 个"
         )
+        # 收盘后事件：刷新完成后补扫一次人工盯盘（复用刚拉取的行情，不再联网）
+        try:
+            from services.position_monitor_scheduler import position_monitor_scheduler
+
+            position_monitor_scheduler.evaluate_after_close()
+        except Exception as e:
+            logger.error(f"刷新后盯盘补扫失败（不影响位置刷新）: {e}")
         return payload
 
 
