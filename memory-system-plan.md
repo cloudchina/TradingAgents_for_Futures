@@ -772,7 +772,7 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 
 事实事件接入分析 prompt 前必须满足以下约束：
 
-- 结构化 SQL 检索已支持 symbol、contract、source、event_type、event_at 上界和 limit；分析上下文当前限定当前品种，暂不按当前主力合约过滤，因此历史合约会逐条显式标注，不能混写为当前合约事实。后续补齐与分析日期一致的历史主力合约映射后，再默认精确过滤合约。
+- 结构化 SQL 检索支持 symbol、contract、source、event_type、event_at 上界和 limit；分析上下文已按分析日期调用本地主力合约历史表，取 `date <= analysis_date` 的最近一条具体合约记录，再精确过滤事件合约（大小写不敏感）。指定历史日期时绝不回退当前 YAML 缓存或最新记录。若历史映射缺失，fail closed：本次不注入事实事件，避免跨合约污染。
 - 当前 `AnalysisTask` 只有日期粒度、没有可靠盘中 as-of，因此采用保守边界：仅检索 `event_at < analysis_date`，排除分析当日全部事件（包括日期型和时间戳型记录）；不使用服务器当前时间替代分析数据时间。未来引入可靠盘中 as-of 后，才可放宽到精确时刻。
 - 排序使用 `event_at DESC, id DESC`，设置小型 top-k 与独立字符/token 预算；事件段预算不得挤占 STM/LTM/关联段。
 - Prompt 文案已标注“历史事实事件（非模型结论）”、发生时间、来源、合约和事件类型；payload 只摘录有限白名单字段，不把来源记录的假设改写成模型已验证结论。
@@ -787,10 +787,12 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 
 - `backend/services/memory_service.py`：schema v2、`memory_events`、来源游标、幂等写入、JSON 导出、结构化 `search_memory_events()`。
 - `backend/services/memory_event_bridge.py`：盯盘事件增量桥接与游标恢复。
-- `backend/services/memory_builder.py`：严格排除分析当日事件，独立预算注入历史事实事件；检索失败降级为空段。
+- `backend/services/memory_builder.py`：严格排除分析当日事件，先解析历史主力合约再过滤事件，独立预算注入历史事实事件；历史映射缺失或检索失败均降级为空段。
+- `backend/services/commodity_service.py`：`get_dominant_contract(symbol, as_of_date=...)` 从本地主力合约历史表做 as-of 查找，不使用当前缓存冒充历史合约。
+- `backend/services/analysis_service.py`：Episode 的合约审计字段同样按分析日期解析，避免历史 Episode 错标为当前合约。
 - `backend/services/trend_position_memory_bridge.py`：关键位置快照与轨迹终态事实导入。
 - `backend/services/position_monitor_service.py`：盯盘业务动作后触发 best-effort 同步。
 - `backend/services/position_service.py`：快照落盘后触发 best-effort 同步。
-- `backend/tests/memory/test_memory_event_bridge.py`、`test_trend_position_memory_bridge.py`、`test_memory_service.py`、`test_memory_event_retrieval.py`：覆盖桥接、幂等、持久化、as-of 过滤、检索条件与上下文注入。
+- `backend/tests/memory/test_memory_event_bridge.py`、`test_trend_position_memory_bridge.py`、`test_memory_service.py`、`test_memory_event_retrieval.py`、`test_historical_contract_resolution.py`：覆盖桥接、幂等、持久化、as-of 过滤、历史合约解析、fail-closed 与上下文注入。
 
 后续架构变更应同步更新本节，避免代码与长期设计文档再次分叉。
