@@ -321,11 +321,14 @@ class MemoryContextBuilder:
             event_type = str(event.get("event_type") or "unknown")
             event_at = str(event.get("event_at") or "")
             contract = str(event.get("contract") or "合约未记录")
+            item_id = str(event.get("item_id") or "")
             payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
             details: List[str] = []
             for key in (
                 "position_name", "position_code", "bias", "quality", "proof_status",
-                "status", "closed_reason", "item_state_at_import",
+                "status", "closed_reason", "entry_date", "entry_code",
+                "days_tracked", "confirmed", "max_favorable_pct",
+                "max_adverse_pct", "as_of_hourly",
             ):
                 value = payload.get(key)
                 if value not in (None, "", [], {}):
@@ -336,8 +339,20 @@ class MemoryContextBuilder:
                     value = source_detail.get(key)
                     if value not in (None, ""):
                         details.append(f"{key}={str(value)[:60]}")
+            # 盯盘 item 当前状态是在导入时读取的，只能作为补充快照，不能冒充事件发生时状态。
+            imported_state = payload.get("item_state_at_import")
+            if isinstance(imported_state, dict) and imported_state:
+                state_bits = []
+                for state_name in ("hypothesis", "last_proof"):
+                    state_value = imported_state.get(state_name)
+                    if isinstance(state_value, dict) and state_value:
+                        state_bits.append(f"{state_name}={str(state_value)[:100]}")
+                if state_bits:
+                    details.append("导入时状态(" + "；".join(state_bits) + ")")
+            item_label = f"｜item {item_id[:18]}" if item_id else ""
             line = (
                 f"- [来源事实] {event_at}｜{source}/{event_type}｜合约 {contract}"
+                + item_label
                 + (f"｜{'；'.join(details)}" if details else "")
             )
             if len(line) > 260:
