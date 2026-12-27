@@ -53,5 +53,5 @@ jobs:
             tests/memory/test_trend_position_memory_bridge.py \
             tests/memory/test_memory_event_retrieval.py \
             tests/memory/test_historical_contract_resolution.py \
-            tests/memory/test_memory_builder.py \\
+            tests/memory/test_memory_builder.py \
             tests/memory/test_outcome_service.py
