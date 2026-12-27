@@ -114,7 +114,7 @@ class MemoryContextBuilder:
         try:
             events = self.svc.search_memory_events(
                 symbol=symbol,
-                as_of_exclusive=f"{analysis_date[:10]}T00:00:00",
+                as_of_exclusive=analysis_date[:10],
                 sources=["position_monitor", "trend_position"],
                 limit=8,
             )
