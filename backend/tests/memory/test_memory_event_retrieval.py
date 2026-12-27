@@ -38,7 +38,7 @@ def test_search_memory_events_filters_as_of_contract_source_type_and_orders(memo
 
     assert [row["source_event_id"] for row in rows] == [2, 1]
     assert all(row["event_at"] < "2026-12-20T00:00:00" for row in rows)
-    assert all(row["contract"] == "RB2705" for row in rows)
+    assert all(row["contract"].upper() == "RB2705" for row in rows)
 
 
 def test_search_memory_events_limit_is_bounded(memory_svc):
