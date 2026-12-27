@@ -38,7 +38,7 @@ from models.memory import (
 # 常量（plan 文档对应常量集中）
 # ─────────────────────────────────────────────────────────────
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 # 二.1 STM 回看窗口（horizon 是预测步长，不可混用）
 STM_WINDOW = 10
@@ -73,6 +73,29 @@ RECORD_INSIGHT_MAX_PER_RUN = 2
 # ─────────────────────────────────────────────────────────────
 # schema 定义（按 schema_version 增量 apply）
 # ─────────────────────────────────────────────────────────────
+
+SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS memory_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    source_event_id INTEGER NOT NULL,
+    item_id TEXT NOT NULL DEFAULT '',
+    symbol TEXT NOT NULL DEFAULT '',
+    contract TEXT NOT NULL DEFAULT '',
+    event_type TEXT NOT NULL,
+    event_at TEXT NOT NULL,
+    payload TEXT NOT NULL DEFAULT '{}',
+    imported_at TEXT NOT NULL,
+    UNIQUE(source, source_event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_events_symbol_time
+    ON memory_events(symbol, event_at DESC);
+CREATE TABLE IF NOT EXISTS memory_event_cursors (
+    source TEXT PRIMARY KEY,
+    last_event_id INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+"""
 
 SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS episodes (
@@ -245,6 +268,7 @@ class MemoryService:
 
         migrations = {
             1: SCHEMA_V1,
+            2: SCHEMA_V2,
             # 后续版本在这里挂 ALTER/CREATE
         }
         for v in range(current + 1, CURRENT_SCHEMA_VERSION + 1):
@@ -707,6 +731,76 @@ class MemoryService:
                 conn.execute(sql, (sid,))
         return len(semantic_ids)
 
+    # ─── 外部事件接入（盯盘等业务模块） ───
+
+    def get_event_cursor(self, source: str) -> int:
+        """读取某事件源的同步水位；首次同步从 0 开始。"""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT last_event_id FROM memory_event_cursors WHERE source=?",
+                (source,),
+            ).fetchone()
+        return int(row["last_event_id"]) if row else 0
+
+    def write_monitor_events(self, records: List[Dict[str, Any]], last_seen_id: int) -> int:
+        """幂等写入一批盯盘事件，并推进来源水位。
+
+        事件插入与水位推进在记忆库同一事务中；来源事件 ID 唯一约束负责重试去重。
+        """
+        source = "position_monitor"
+        now = datetime.now().isoformat()
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO memory_events (
+                        source, source_event_id, item_id, symbol, contract,
+                        event_type, event_at, payload, imported_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        source, int(record["source_event_id"]),
+                        str(record.get("item_id") or ""),
+                        str(record.get("symbol") or ""),
+                        str(record.get("contract") or ""),
+                        str(record.get("event_type") or "unknown"),
+                        str(record.get("event_at") or now),
+                        json.dumps(record.get("payload") or {}, ensure_ascii=False), now,
+                    ),
+                )
+                inserted += max(0, cur.rowcount)
+            conn.execute(
+                """
+                INSERT INTO memory_event_cursors(source, last_event_id, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(source) DO UPDATE SET
+                    last_event_id=MAX(memory_event_cursors.last_event_id, excluded.last_event_id),
+                    updated_at=excluded.updated_at
+                """,
+                (source, int(last_seen_id), now),
+            )
+        return inserted
+
+    def list_memory_events(self, symbol: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+        sql = "SELECT * FROM memory_events"
+        params: List[Any] = []
+        if symbol:
+            sql += " WHERE symbol=?"
+            params.append(symbol)
+        sql += " ORDER BY event_at DESC, id DESC LIMIT ?"
+        params.append(max(1, min(int(limit), 1000)))
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["payload"] = json.loads(item.get("payload") or "{}")
+            except Exception:
+                item["payload"] = {}
+            result.append(item)
+        return result
     # ─── 导出（阶段1 plan：memory_export.json） ───
 
     def export_json(self) -> Dict[str, Any]:
