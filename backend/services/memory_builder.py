@@ -55,6 +55,7 @@ class MemoryContext(BaseModel):
     stm_text: str = ""
     ltm_text: str = ""
     relation_text: str = ""
+    event_text: str = ""
     injected_episode_ids: List[int] = Field(default_factory=list)
     injected_semantic_ids: List[int] = Field(default_factory=list)
     token_count: int = 0
@@ -69,6 +70,8 @@ class MemoryContext(BaseModel):
             parts.append(f"### 历史规律与复盘（长期记忆）\n{self.ltm_text}")
         if self.relation_text:
             parts.append(f"### 关联品种\n{self.relation_text}")
+        if self.event_text:
+            parts.append(f"### 历史事实事件（非模型结论）\n{self.event_text}")
         if not parts:
             return ""
         header = (
@@ -107,6 +110,18 @@ class MemoryContextBuilder:
             with_relation: 是否拼装关联品种段（阶段 2 未落地时自动降级为空）
         """
         ctx = MemoryContext(symbol=symbol, analysis_date=analysis_date, run_id=run_id)
+        # AnalysisTask 目前只有日期粒度；排除分析当日全部事件，避免盘中未来信息泄漏。
+        try:
+            events = self.svc.search_memory_events(
+                symbol=symbol,
+                as_of_exclusive=f"{analysis_date[:10]}T00:00:00",
+                sources=["position_monitor", "trend_position"],
+                limit=8,
+            )
+            ctx.event_text = self._format_memory_events(events, budget=600)
+        except Exception as e:
+            logger.warning(f"[memory_builder] 读事实事件失败 {symbol}: {e}")
+            ctx.event_text = ""
 
         try:
             episodes = self.svc.get_recent_episodes(
@@ -119,6 +134,9 @@ class MemoryContextBuilder:
         ctx.has_prior = bool(episodes)
 
         if not episodes:
+            ctx.char_count = len(ctx.event_text)
+            ctx.token_count = ctx.char_count
+            self._write_injections(ctx)
             return ctx
 
         rates = self.svc.get_hit_rates(symbol)
@@ -187,7 +205,10 @@ class MemoryContextBuilder:
         if with_relation:
             ctx.relation_text = self._build_relation_segment(symbol, analysis_date)
 
-        ctx.char_count = len(ctx.stm_text) + len(ctx.ltm_text) + len(ctx.relation_text)
+        ctx.char_count = (
+            len(ctx.stm_text) + len(ctx.ltm_text)
+            + len(ctx.relation_text) + len(ctx.event_text)
+        )
         ctx.token_count = ctx.char_count
 
         self._write_injections(ctx)
@@ -277,6 +298,33 @@ class MemoryContextBuilder:
             f"（样本 {sem.evidence_count} 次，置信度 {sem.confidence:.2f}）"
         )
 
+    @staticmethod
+    def _format_memory_events(events: Sequence[Dict[str, Any]], budget: int = 600) -> str:
+        """事实事件仅作为来源证据展示；不将来源假设改写成模型结论。"""
+        lines: List[str] = []
+        for event in events:
+            source = str(event.get("source") or "unknown")
+            event_type = str(event.get("event_type") or "unknown")
+            event_at = str(event.get("event_at") or "")
+            contract = str(event.get("contract") or "合约未记录")
+            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            details: List[str] = []
+            for key in (
+                "position_name", "position_code", "bias", "quality", "proof_status",
+                "status", "closed_reason", "hypothesis", "item_state_at_import",
+            ):
+                value = payload.get(key)
+                if value not in (None, "", [], {}):
+                    details.append(f"{key}={str(value)[:80]}")
+            line = (
+                f"- [来源事实] {event_at}｜{source}/{event_type}｜合约 {contract}"
+                + (f"｜{'；'.join(details)}" if details else "")
+            )
+            if len(line) > 260:
+                line = line[:257] + "..."
+            lines.append(line)
+        return MemoryContextBuilder._trim(lines, budget)[0]
+
     # ─── 关联段（阶段 2 落地后自动生效） ───
 
     @staticmethod
@@ -321,6 +369,7 @@ class MemoryContextBuilder:
             ("stm", ctx.stm_text, ctx.injected_episode_ids, []),
             ("ltm", ctx.ltm_text, [], ctx.injected_semantic_ids),
             ("relation", ctx.relation_text, [], []),
+            ("events", ctx.event_text, [], []),
         ]
         for segment, text, ep_ids, sem_ids in segments:
             if not text:
