@@ -809,7 +809,54 @@ class MemoryService:
                 inserted += max(0, cur.rowcount)
         return inserted
 
+    def search_memory_events(
+        self,
+        symbol: str,
+        as_of_exclusive: str,
+        contract: Optional[str] = None,
+        sources: Optional[List[str]] = None,
+        event_types: Optional[List[str]] = None,
+        limit: int = 8,
+    ) -> List[Dict[str, Any]]:
+        """按品种与严格 as-of 上界检索事实事件；as_of_exclusive 本身不包含在结果中。
+
+        调用方传入分析日期 00:00 作为保守上界，可避免把分析当日稍后发生的事件泄漏进来。
+        合约为空时保留历史合约并由展示层明确标注；传入合约时仅取该合约。
+        """
+        if not symbol or not as_of_exclusive:
+            return []
+        clauses = ["symbol=?", "event_at < ?"]
+        params: List[Any] = [str(symbol).upper(), str(as_of_exclusive)]
+        if contract:
+            clauses.append("contract=?")
+            params.append(str(contract))
+        if sources:
+            placeholders = ",".join("?" for _ in sources)
+            clauses.append(f"source IN ({placeholders})")
+            params.extend(str(x) for x in sources)
+        if event_types:
+            placeholders = ",".join("?" for _ in event_types)
+            clauses.append(f"event_type IN ({placeholders})")
+            params.extend(str(x) for x in event_types)
+        params.append(max(1, min(int(limit), 50)))
+        sql = (
+            "SELECT * FROM memory_events WHERE " + " AND ".join(clauses)
+            + " ORDER BY event_at DESC, id DESC LIMIT ?"
+        )
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        result: List[Dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["payload"] = json.loads(item.get("payload") or "{}")
+            except Exception:
+                item["payload"] = {}
+            result.append(item)
+        return result
+
     def list_memory_events(self, symbol: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+        """运维/审计列表；分析 prompt 应使用带 as-of 的 search_memory_events。"""
         sql = "SELECT * FROM memory_events"
         params: List[Any] = []
         if symbol:
