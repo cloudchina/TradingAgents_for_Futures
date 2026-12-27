@@ -45,6 +45,9 @@ def _seed_monitor_db(path):
         INSERT INTO monitor_events VALUES (
             2, 'item-1', 'status_changed', 'watching -> falsified', '2026-12-27 10:05:01'
         );
+        INSERT INTO monitor_events VALUES (
+            3, 'item-1', 'data_error', '{"code":"stale"}', '2026-12-27 10:06:00'
+        );
         """
     )
     conn.commit()
@@ -62,11 +65,12 @@ def test_bridge_imports_monitor_events_once(memory_svc, monkeypatch, tmp_path):
     first = bridge.sync(max_batches=5)
     second = bridge.sync(max_batches=5)
 
-    assert first["scanned"] == 2
+    assert first["scanned"] == 3
     assert first["imported"] == 2
     assert second["scanned"] == 0
     assert second["imported"] == 0
-    assert memory_svc.get_event_cursor("position_monitor") == 2
+    assert memory_svc.get_event_cursor("position_monitor") == 3
+    assert len(memory_svc.list_memory_events("RB", limit=10)) == 2
     events = memory_svc.list_memory_events("RB", limit=10)
     event = next(item for item in events if item["event_type"] == "falsified")
     assert event["contract"] == "RB2705"
