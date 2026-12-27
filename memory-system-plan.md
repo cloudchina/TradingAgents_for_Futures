@@ -797,3 +797,13 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - `.github/workflows/backend-memory-tests.yml`：新增 Python 3.11 的 GitHub Actions 回归工作流，针对记忆服务、两条桥接、事件检索、历史合约解析和上下文构建执行 pytest；首次运行结果以 Actions 实际状态为准。
 
 后续架构变更应同步更新本节，避免代码与长期设计文档再次分叉。
+
+
+### 11.6 独立价格证据评估（2026-12-27）
+
+- `OutcomeService.evaluate_episode_independently()` 在既有交易日历、主连价格序列与换月复权逻辑上运行，不创建第二套行情读取实现，也不修改 Episode 的原始预测或回填状态。
+- 评估严格从 Episode 的 `analysis_date` 向后推进完整 horizon 交易日；未到期返回 `not_due`，缺日历/缺行情返回 `unverifiable`，不强行判定预测正确或错误。
+- 结果包含评估器版本、目标日期、方向命中、期末收益、MFE/MAE、窗口内合约、换月情况与数据质量标记；当前本地 OHLC 契约只保证收盘价，故字段命名为 `mfe_close` / `mae_close`，不声称是盘中 high/low 极值。
+- 有缺失主力合约映射或换月复权降级时，结果明确标记 `degraded`；这些样本可供审计，但不应与完整质量样本混为一谈。
+- 评估结果以 `independent_price_evaluation` 来源写入 `memory_events`，按 Episode、日期、horizon、目标日和 evaluator version 派生稳定事件 ID；重复执行幂等。写入失败只 warning，不影响原有复盘流程。
+- 该评估不自动巩固 Semantic，不覆盖既有盯盘轨迹状态；后续再单独建立 position_track 与 Episode 的差异审计。
