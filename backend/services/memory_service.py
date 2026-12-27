@@ -782,6 +782,33 @@ class MemoryService:
             )
         return inserted
 
+    def write_external_events(self, source: str, records: List[Dict[str, Any]]) -> int:
+        """幂等写入非盯盘 SQLite 来源的事实事件，不维护单调游标。"""
+        now = datetime.now().isoformat()
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO memory_events (
+                        source, source_event_id, item_id, symbol, contract,
+                        event_type, event_at, payload, imported_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(source), str(record["source_event_id"]),
+                        str(record.get("item_id") or ""),
+                        str(record.get("symbol") or ""),
+                        str(record.get("contract") or ""),
+                        str(record.get("event_type") or "unknown"),
+                        str(record.get("event_at") or now),
+                        json.dumps(record.get("payload") or {}, ensure_ascii=False),
+                        now,
+                    ),
+                )
+                inserted += max(0, cur.rowcount)
+        return inserted
+
     def list_memory_events(self, symbol: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
         sql = "SELECT * FROM memory_events"
         params: List[Any] = []
