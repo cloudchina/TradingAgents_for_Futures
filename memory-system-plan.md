@@ -768,28 +768,29 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 
 事件 payload 中的当前盯盘 item 状态明确标记为导入时状态（`item_state_at_import`），不得伪装成事件发生时的历史状态。趋势快照事件需携带 daily/hourly 的 as-of 时间；轨迹终态保留 entry 日期、方向、入场质量、跟踪天数、确认/最大有利与不利表现、关闭原因等复盘字段。
 
-### 11.3 事件检索与注入约束（下一实施阶段）
+### 11.3 事件检索与注入约束（已接入基础分析上下文）
 
 事实事件接入分析 prompt 前必须满足以下约束：
 
-- 结构化 SQL 检索，至少支持 symbol、contract、source、event_type、event_at 上界和 limit；默认只取当前品种与当前合约，跨合约历史若启用必须显式标注合约，不得混写为当前合约事实。
-- `event_at <= analysis_as_of` 是硬性条件；禁止用服务器当前时间替代分析数据的 as-of 时间。若任务没有可靠的 as-of 时间，应暂不注入事件，而不是放宽时间过滤。
+- 结构化 SQL 检索已支持 symbol、contract、source、event_type、event_at 上界和 limit；分析上下文当前限定当前品种，暂不按当前主力合约过滤，因此历史合约会逐条显式标注，不能混写为当前合约事实。后续补齐与分析日期一致的历史主力合约映射后，再默认精确过滤合约。
+- 当前 `AnalysisTask` 只有日期粒度、没有可靠盘中 as-of，因此采用保守边界：仅检索 `event_at < analysis_date`，排除分析当日全部事件（包括日期型和时间戳型记录）；不使用服务器当前时间替代分析数据时间。未来引入可靠盘中 as-of 后，才可放宽到精确时刻。
 - 排序使用 `event_at DESC, id DESC`，设置小型 top-k 与独立字符/token 预算；事件段预算不得挤占 STM/LTM/关联段。
-- Prompt 文案必须标注“历史事实事件”、发生时间、来源、合约和事件类型；payload 中的假设/判断需表述为“来源记录的假设/状态”，不得改写成模型已验证结论。
-- 事件检索失败时降级为空事件段，不影响原有记忆上下文和分析。
+- Prompt 文案已标注“历史事实事件（非模型结论）”、发生时间、来源、合约和事件类型；payload 只摘录有限白名单字段，不把来源记录的假设改写成模型已验证结论。
+- 事件检索失败时已降级为空事件段，不影响原有记忆上下文和分析；事件段独立预算 600 字符，最多检索 8 条，单条展示长度受限。
 - 事实事件默认不进入现有 Episode/Semantic 打分，不改变既有语义记忆准入/降级机制；后续若做事件摘要或语义归纳，必须保留 source event IDs 作为证据链。
 
 ### 11.4 当前实现边界与非目标
 
-当前分支已完成两条事件采集桥接及基础持久化；事件检索进入 prompt、事件级检索评分、跨合约泛化、自动语义巩固仍属于后续工作。当前实现不改变价格算法、关键位置判断、证伪规则、盯盘状态机、动作派发或真实交易逻辑。
+当前分支已完成两条事件采集桥接、基础持久化、结构化 as-of 检索，以及历史事实事件进入 MemoryContext 的基础接入；事件级检索评分、历史主力合约精确过滤、自动语义巩固仍属于后续工作。当前实现不改变价格算法、关键位置判断、证伪规则、盯盘状态机、动作派发或真实交易逻辑。
 
 ### 11.5 已实现代码与测试位置
 
-- `backend/services/memory_service.py`：schema v2、`memory_events`、来源游标、幂等写入、JSON 导出。
+- `backend/services/memory_service.py`：schema v2、`memory_events`、来源游标、幂等写入、JSON 导出、结构化 `search_memory_events()`。
 - `backend/services/memory_event_bridge.py`：盯盘事件增量桥接与游标恢复。
+- `backend/services/memory_builder.py`：严格排除分析当日事件，独立预算注入历史事实事件；检索失败降级为空段。
 - `backend/services/trend_position_memory_bridge.py`：关键位置快照与轨迹终态事实导入。
 - `backend/services/position_monitor_service.py`：盯盘业务动作后触发 best-effort 同步。
 - `backend/services/position_service.py`：快照落盘后触发 best-effort 同步。
-- `backend/tests/memory/test_memory_event_bridge.py`、`test_trend_position_memory_bridge.py`、`test_memory_service.py`：覆盖桥接、幂等与持久化行为。
+- `backend/tests/memory/test_memory_event_bridge.py`、`test_trend_position_memory_bridge.py`、`test_memory_service.py`、`test_memory_event_retrieval.py`：覆盖桥接、幂等、持久化、as-of 过滤、检索条件与上下文注入。
 
 后续架构变更应同步更新本节，避免代码与长期设计文档再次分叉。
