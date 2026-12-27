@@ -794,5 +794,6 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - `backend/services/position_monitor_service.py`：盯盘业务动作后触发 best-effort 同步。
 - `backend/services/position_service.py`：快照落盘后触发 best-effort 同步。
 - `backend/tests/memory/test_memory_event_bridge.py`、`test_trend_position_memory_bridge.py`、`test_memory_service.py`、`test_memory_event_retrieval.py`、`test_historical_contract_resolution.py`：覆盖桥接、幂等、持久化、as-of 过滤、历史合约解析、fail-closed 与上下文注入。
+- `.github/workflows/backend-memory-tests.yml`：新增 Python 3.11 的 GitHub Actions 回归工作流，针对记忆服务、两条桥接、事件检索、历史合约解析和上下文构建执行 pytest；首次运行结果以 Actions 实际状态为准。
 
 后续架构变更应同步更新本节，避免代码与长期设计文档再次分叉。
