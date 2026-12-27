@@ -21,6 +21,13 @@ jobs:
   memory-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # Settings 默认写入容器路径 /app；CI 使用 runner 临时目录，避免导入服务单例时权限错误。
+      DATA_ROOT_DIR: ${{ runner.temp }}/data/qihuo/database
+      RESULTS_DIR: ${{ runner.temp }}/results
+      LOGS_DIR: ${{ runner.temp }}/logs
+      CACHE_DIR: ${{ runner.temp }}/cache
+      MEMORY_DIR: ${{ runner.temp }}/memory
     steps:
       - name: Checkout
         uses: actions/checkout@v4
