@@ -424,6 +424,7 @@ class PositionMonitorService:
                     }, float(price))
                 except Exception as e:
                     logger.warning(f"初始化模拟持仓失败（不影响盯盘创建）: {e}")
+        self._sync_memory_events()
         return self.get_item(item_id)
 
     def update_item(self, item_id: str, payload: dict) -> dict:
@@ -539,6 +540,7 @@ class PositionMonitorService:
                     }, float(seed_price))
                 except Exception as e:
                     logger.warning(f"初始化模拟持仓失败（不影响盯盘更新）: {e}")
+        self._sync_memory_events()
         return self.get_item(item_id)
 
     def _archive_version(self, item: dict, reason: str = "") -> None:
@@ -563,6 +565,7 @@ class PositionMonitorService:
                 (_now(), _now(), item_id),
             )
             monitor_store.log_event(item_id, "disabled", "用户关闭盯盘（历史事件与动作保留）", conn)
+        self._sync_memory_events()
         return {"id": item_id, "status": "disabled"}
 
     def ack_item(self, item_id: str) -> dict:
@@ -576,6 +579,7 @@ class PositionMonitorService:
             )
             monitor_store.log_event(item_id, "acknowledged", "用户已确认证伪提醒", conn)
         monitor_notification_service.mark_read(item_id=item_id)
+        self._sync_memory_events()
         return self.get_item(item_id)
 
     # ------------------------------------------------------------------ 评估
@@ -925,6 +929,7 @@ class PositionMonitorService:
         items = [self._item_from_row(row) for row in rows]
         items = [item for item in items if self._needs_eval(item)]
         if not items:
+            self._sync_memory_events()
             return {"items": 0, "ok": 0, "failed": 0, "skipped": 0}
 
         grouped: dict[str, list[dict]] = {}
