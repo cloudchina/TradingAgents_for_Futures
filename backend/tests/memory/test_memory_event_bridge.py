@@ -67,7 +67,8 @@ def test_bridge_imports_monitor_events_once(memory_svc, monkeypatch, tmp_path):
     assert second["scanned"] == 0
     assert second["imported"] == 0
     assert memory_svc.get_event_cursor("position_monitor") == 2
-    event = memory_svc.list_memory_events("RB", limit=10)[0]
+    events = memory_svc.list_memory_events("RB", limit=10)
+    event = next(item for item in events if item["event_type"] == "falsified")
     assert event["contract"] == "RB2705"
     assert event["payload"]["rule_version"] == "proof-v3"
     assert event["payload"]["detail"]["action"] == "CLOSE_LONG"
