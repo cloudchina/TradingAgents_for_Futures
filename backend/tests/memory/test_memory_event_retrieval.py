@@ -1,5 +1,6 @@
 """事实事件检索与分析上下文接入测试。"""
 from services.memory_builder import MemoryContextBuilder
+from services.commodity_service import commodity_service
 
 
 def _event(event_id, *, symbol="RB", contract="RB2705", source="trend_position",
@@ -51,7 +52,7 @@ def test_search_memory_events_limit_is_bounded(memory_svc):
     assert rows[0]["source_event_id"] == 14
 
 
-def test_builder_injects_prior_events_even_without_episodes(memory_svc):
+def test_builder_injects_prior_events_even_without_episodes(memory_svc, monkeypatch):
     memory_svc.write_external_events("trend_position", [
         _event(
             101,
@@ -61,6 +62,10 @@ def test_builder_injects_prior_events_even_without_episodes(memory_svc):
         _event(102, event_at="2026-12-27T09:00:00"),  # same analysis date excluded
     ])
 
+    monkeypatch.setattr(
+        commodity_service, "get_dominant_contract",
+        lambda symbol, as_of_date=None: "RB2705",
+    )
     ctx = MemoryContextBuilder(svc=memory_svc).build_context(
         "RB", "2026-12-27", run_id="event-only"
     )
@@ -80,6 +85,10 @@ def test_builder_injects_prior_events_even_without_episodes(memory_svc):
 
 def test_builder_event_failure_degrades_to_empty_segment(memory_svc, monkeypatch):
     monkeypatch.setattr(
+        commodity_service, "get_dominant_contract",
+        lambda symbol, as_of_date=None: "RB2705",
+    )
+    monkeypatch.setattr(
         memory_svc, "search_memory_events",
         lambda **kwargs: (_ for _ in ()).throw(RuntimeError("db unavailable")),
     )
@@ -88,3 +97,21 @@ def test_builder_event_failure_degrades_to_empty_segment(memory_svc, monkeypatch
     )
     assert ctx.event_text == ""
     assert ctx.to_prompt() == ""
+
+
+
+def test_builder_fails_closed_when_historical_contract_is_unknown(memory_svc, monkeypatch):
+    called = []
+    monkeypatch.setattr(
+        commodity_service, "get_dominant_contract",
+        lambda symbol, as_of_date=None: "",
+    )
+    monkeypatch.setattr(
+        memory_svc, "search_memory_events",
+        lambda **kwargs: called.append(kwargs) or [],
+    )
+    ctx = MemoryContextBuilder(svc=memory_svc).build_context(
+        "RB", "2026-12-27", run_id="unknown-contract"
+    )
+    assert ctx.event_text == ""
+    assert called == []
