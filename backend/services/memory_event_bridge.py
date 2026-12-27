@@ -17,6 +17,13 @@ from services.memory_service import memory_service
 SOURCE = "position_monitor"
 BATCH_SIZE = 500
 
+# Only lifecycle/evidence events enter memory; polling noise still advances the cursor.
+MEMORY_EVENT_TYPES = {
+    "created", "armed", "falsified", "falsified_late", "status_changed",
+    "acknowledged", "disabled", "contract_mismatch", "version_created",
+    "version_archived", "weakened", "provisional",
+}
+
 
 class MemoryEventBridge:
     """Idempotent, cursor-based importer for position-monitor audit events."""
@@ -45,10 +52,6 @@ class MemoryEventBridge:
                     """,
                     (cursor, self.batch_size),
                 ).fetchall()
-                max_id_row = conn.execute(
-                    "SELECT COALESCE(MAX(id), ?) AS max_id FROM monitor_events",
-                    (cursor,),
-                ).fetchone()
             if not rows:
                 break
 
@@ -60,6 +63,8 @@ class MemoryEventBridge:
                     detail = {"text": str(row["detail"] or "")}
                 if not isinstance(detail, dict):
                     detail = {"value": detail}
+                if str(row["event_type"] or "") not in MEMORY_EVENT_TYPES:
+                    continue
                 records.append({
                     "source_event_id": int(row["id"]),
                     "item_id": str(row["item_id"] or ""),
@@ -71,8 +76,10 @@ class MemoryEventBridge:
                         "detail": detail,
                         "rule_version": str(row["rule_version"] or ""),
                         "timeframe": str(row["resolved_timeframe"] or ""),
-                        "hypothesis": _json_object(row["hypothesis"]),
-                        "last_proof": _json_object(row["last_proof"]),
+                        "item_state_at_import": {
+                            "hypothesis": _json_object(row["hypothesis"]),
+                            "last_proof": _json_object(row["last_proof"]),
+                        },
                     },
                 })
             page_last_id = int(rows[-1]["id"])
