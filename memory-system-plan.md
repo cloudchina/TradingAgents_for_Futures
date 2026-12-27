@@ -706,3 +706,90 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - `conftest.py`（提供 in-memory SQLite fixture 与 synthetic price CSV fixture）
 
 用 `pytest` 运行，CI 中作为阶段验收的硬门禁——任何阶段合并前对应测试全绿。
+
+
+---
+
+## 十一、运行架构定稿与实施记录（2026-12-27）
+
+> 本节是当前代码实现后的架构基线，优先于前文中尚未落地的阶段性设想。它记录已实现边界、数据契约和后续演进约束，作为长期维护资产；实现状态会随代码迭代更新。
+
+### 11.1 定稿架构：事实事件层与语义记忆层分离
+
+记忆系统采用“业务事实采集 → 统一事实事件账本 → 检索/上下文组装 → Episode/Semantic 学习”的分层结构：
+
+```
+我的盯盘（monitor_store） ─┐
+                          ├─> MemoryEventBridge ─┐
+趋势关键位置快照/tracks ───┘                     │
+                                                ▼
+                                      memory_events（SQLite）
+                                      - source + source_event_id 幂等
+                                      - symbol / contract / event_type
+                                      - event_at / payload / imported_at
+                                      - 来源游标（仅游标型来源）
+                                                │
+                         ┌──────────────────────┴─────────────────────┐
+                         ▼                                            ▼
+                事实事件检索（只读）                          审计/导出/复盘
+                严格 as-of、品种/合约过滤
+                         │
+                         ▼
+                MemoryContextBuilder
+                STM / LTM / Relation / Events
+                         │
+                         ▼
+                Debate / Trader / Risk / Executive
+                         │
+                         ▼
+                Episode（分析结论）→ Outcome 回填
+                         │
+                         ▼
+                Consolidation + 二次校验
+                         │
+                         ▼
+                Semantic（通过门槛后才可注入）
+```
+
+**核心原则：**
+1. `memory_events` 是可追溯的事实事件账本，不等同于 Episode，也不等同于 Semantic；导入不代表模型认可事件中的观点。
+2. 盯盘状态变化、关键位置快照与轨迹终态先以来源事实保存；不得自动提升为长期语义规律。
+3. 事件记录保留来源、原始事件时间、合约、事件类型和原始 payload；必要时可回查业务源。事件导入时间仅用于运维审计，不能代替事实发生时间。
+4. 所有跨源桥接均为 best-effort：记忆库写入失败只记录 warning，不得阻断盯盘、行情快照或分析主流程。
+5. 跨 SQLite/JSON 存储不做分布式事务；采用幂等写入、游标推进和可重试同步保证最终一致性。
+
+### 11.2 已落地的数据来源与同步契约
+
+| 来源 | source | 事实类型 | 同步方式 | 去重/恢复 |
+|---|---|---|---|---|
+| 我的盯盘 | `position_monitor` | 创建、armed、证伪/迟到证伪、弱化、确认、禁用、状态变化、合约不匹配、版本生命周期等有复盘意义事件 | 按源事件 ID 增量读取 | `(source, source_event_id)` 唯一；写入事件与 cursor 同事务；失败不推进 |
+| 趋势关键位置快照 | `trend_position` | `position_signal` | 快照成功写盘后同步 | 内容指纹生成稳定事件 ID；重复快照幂等 |
+| 趋势轨迹终态 | `trend_position` | `position_track_outcome`（invalidated / done） | 读取 tracks 历史 | 稳定事件 ID 幂等；保留 entry 与终态摘要 |
+
+事件 payload 中的当前盯盘 item 状态明确标记为导入时状态（`item_state_at_import`），不得伪装成事件发生时的历史状态。趋势快照事件需携带 daily/hourly 的 as-of 时间；轨迹终态保留 entry 日期、方向、入场质量、跟踪天数、确认/最大有利与不利表现、关闭原因等复盘字段。
+
+### 11.3 事件检索与注入约束（下一实施阶段）
+
+事实事件接入分析 prompt 前必须满足以下约束：
+
+- 结构化 SQL 检索，至少支持 symbol、contract、source、event_type、event_at 上界和 limit；默认只取当前品种与当前合约，跨合约历史若启用必须显式标注合约，不得混写为当前合约事实。
+- `event_at <= analysis_as_of` 是硬性条件；禁止用服务器当前时间替代分析数据的 as-of 时间。若任务没有可靠的 as-of 时间，应暂不注入事件，而不是放宽时间过滤。
+- 排序使用 `event_at DESC, id DESC`，设置小型 top-k 与独立字符/token 预算；事件段预算不得挤占 STM/LTM/关联段。
+- Prompt 文案必须标注“历史事实事件”、发生时间、来源、合约和事件类型；payload 中的假设/判断需表述为“来源记录的假设/状态”，不得改写成模型已验证结论。
+- 事件检索失败时降级为空事件段，不影响原有记忆上下文和分析。
+- 事实事件默认不进入现有 Episode/Semantic 打分，不改变既有语义记忆准入/降级机制；后续若做事件摘要或语义归纳，必须保留 source event IDs 作为证据链。
+
+### 11.4 当前实现边界与非目标
+
+当前分支已完成两条事件采集桥接及基础持久化；事件检索进入 prompt、事件级检索评分、跨合约泛化、自动语义巩固仍属于后续工作。当前实现不改变价格算法、关键位置判断、证伪规则、盯盘状态机、动作派发或真实交易逻辑。
+
+### 11.5 已实现代码与测试位置
+
+- `backend/services/memory_service.py`：schema v2、`memory_events`、来源游标、幂等写入、JSON 导出。
+- `backend/services/memory_event_bridge.py`：盯盘事件增量桥接与游标恢复。
+- `backend/services/trend_position_memory_bridge.py`：关键位置快照与轨迹终态事实导入。
+- `backend/services/position_monitor_service.py`：盯盘业务动作后触发 best-effort 同步。
+- `backend/services/position_service.py`：快照落盘后触发 best-effort 同步。
+- `backend/tests/memory/test_memory_event_bridge.py`、`test_trend_position_memory_bridge.py`、`test_memory_service.py`：覆盖桥接、幂等与持久化行为。
+
+后续架构变更应同步更新本节，避免代码与长期设计文档再次分叉。
