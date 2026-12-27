@@ -800,6 +800,15 @@ class PositionService:
 
         self._sort_items(items)
         payload = self._write_snapshot(items, failed)
+        try:
+            from services.trend_position_memory_bridge import trend_position_memory_bridge
+            sync_result = trend_position_memory_bridge.sync_snapshot(payload)
+            if sync_result.get("imported"):
+                logger.info(
+                    f"趋势关键位置证据回流记忆：新增 {sync_result['imported']} 条"
+                )
+        except Exception as e:
+            logger.warning(f"趋势关键位置证据回流失败（不影响快照刷新）：{e}")
         logger.info(
             f"趋势关键位置刷新完成：{len(items)} 个品种成功，{len(failed)} 个失败，"
             f"命中形态 {payload['stats']['hit']} 个"
