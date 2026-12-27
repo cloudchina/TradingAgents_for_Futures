@@ -221,3 +221,15 @@ def test_monitor_event_cursor_never_moves_backwards(memory_svc: MemoryService):
     memory_svc.write_monitor_events([], 25)
     memory_svc.write_monitor_events([], 12)
     assert memory_svc.get_event_cursor("position_monitor") == 25
+
+
+def test_export_includes_monitor_events_and_cursor(memory_svc: MemoryService):
+    memory_svc.write_monitor_events([{
+        "source_event_id": 9, "item_id": "m-9", "symbol": "CU",
+        "contract": "CU2703", "event_type": "created",
+        "event_at": "2026-12-27 09:00:00", "payload": {"direction": "long"},
+    }], 9)
+    exported = memory_svc.export_json()
+    assert len(exported["memory_events"]) == 1
+    assert exported["memory_events"][0]["source_event_id"] == 9
+    assert exported["memory_event_cursors"][0]["last_event_id"] == 9
