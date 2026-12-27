@@ -1,0 +1,49 @@
+name: Backend memory tests
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "memory-system-plan.md"
+      - ".github/workflows/backend-memory-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-memory-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  memory-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Run memory and bridge tests
+        working-directory: backend
+        run: |
+          pytest -q \
+            tests/memory/test_memory_service.py \
+            tests/memory/test_memory_event_bridge.py \
+            tests/memory/test_trend_position_memory_bridge.py \
+            tests/memory/test_memory_event_retrieval.py \
+            tests/memory/test_historical_contract_resolution.py \
+            tests/memory/test_memory_builder.py
