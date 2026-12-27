@@ -828,7 +828,8 @@ class MemoryService:
         clauses = ["symbol=?", "event_at < ?"]
         params: List[Any] = [str(symbol).upper(), str(as_of_exclusive)]
         if contract:
-            clauses.append("contract=?")
+            # 数据源对 SHFE/DCE 合约可能保留小写，检索按合约代码大小写不敏感匹配。
+            clauses.append("UPPER(contract)=UPPER(?)")
             params.append(str(contract))
         if sources:
             placeholders = ",".join("?" for _ in sources)
