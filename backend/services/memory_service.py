@@ -810,12 +810,16 @@ class MemoryService:
             sems = [dict(r) for r in conn.execute("SELECT * FROM semantics").fetchall()]
             rels = [dict(r) for r in conn.execute("SELECT * FROM relation_metrics").fetchall()]
             injs = [dict(r) for r in conn.execute("SELECT * FROM memory_injections").fetchall()]
+            events = [dict(r) for r in conn.execute("SELECT * FROM memory_events").fetchall()]
+            cursors = [dict(r) for r in conn.execute("SELECT * FROM memory_event_cursors").fetchall()]
         return {
             "exported_at": datetime.now().isoformat(),
             "episodes": eps,
             "semantics": sems,
             "relation_metrics": rels,
             "memory_injections": injs,
+            "memory_events": events,
+            "memory_event_cursors": cursors,
         }
 
     # ─── Row → Pydantic 映射 ───
