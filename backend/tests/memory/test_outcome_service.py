@@ -281,6 +281,39 @@ def test_neutral_tolerance(svc, memory_svc, days):
     assert by_dir["long"]["hit"] is False  # 涨 0% 不算多头命中
 
 
+
+def test_independent_evaluation_emits_idempotent_fact_event(svc, memory_svc, days):
+    ep = _ep("JM", days[0], "long", horizon=5)
+    ep.id = memory_svc.write_episode(ep)
+    first = svc.evaluate_episode_independently(ep, as_of=days[10])
+    second = svc.evaluate_episode_independently(ep, as_of=days[10])
+    assert first["status"] == "evaluated"
+    assert first["evaluator_version"] == "1.0"
+    assert first["mfe_close"] >= first["realized_return"]
+    assert first["data_quality"] == "complete"
+    assert second == first
+    events = memory_svc.list_memory_events("JM", limit=20)
+    evaluated = [e for e in events if e["source"] == "independent_price_evaluation"]
+    assert len(evaluated) == 1
+    assert evaluated[0]["payload"]["episode_id"] == ep.id
+
+
+def test_independent_evaluation_is_not_due_before_full_horizon(svc, memory_svc, days):
+    ep = _ep("JM", days[0], "long", horizon=5)
+    result = svc.evaluate_episode_independently(ep, as_of=days[3], persist_event=False)
+    assert result["status"] == "not_due"
+    assert result["target_date"] == days[5]
+
+
+def test_independent_short_evaluation_marks_contract_quality(svc, days):
+    ep = _ep("FLAT", days[0], "short", horizon=5)
+    result = svc.evaluate_episode_independently(ep, as_of=days[10], persist_event=False)
+    assert result["status"] == "evaluated"
+    assert result["direction"] == "short"
+    assert result["data_quality"] == "degraded"
+    assert "contract_map_missing" in result["data_quality_flags"]
+
+
 # ─────────────────────────────────────────────────────────────
 # 统计
 # ─────────────────────────────────────────────────────────────
