@@ -40,7 +40,7 @@ class TrendPositionMemoryBridge:
             if not symbol or not as_of or not code:
                 continue
             records.append({
-                "source_event_id": _event_id("signal", symbol, as_of, code),
+                "source_event_id": _event_id("signal", symbol, as_of, item.get("as_of_hourly"), code),
                 "item_id": symbol,
                 "symbol": symbol,
                 "contract": str(item.get("contract") or ""),
