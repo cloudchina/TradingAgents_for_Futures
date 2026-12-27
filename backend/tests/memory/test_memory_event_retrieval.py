@@ -18,7 +18,7 @@ def _event(event_id, *, symbol="RB", contract="RB2705", source="trend_position",
 
 def test_search_memory_events_filters_as_of_contract_source_type_and_orders(memory_svc):
     memory_svc.write_external_events("trend_position", [
-        _event(1, event_at="2026-12-18T10:00:00"),
+        _event(1, contract="rb2705", event_at="2026-12-18T10:00:00"),
         _event(2, event_at="2026-12-19T10:00:00"),
         _event(3, event_at="2026-12-21T10:00:00"),  # after cutoff
         _event(4, contract="RB2709"),
@@ -60,6 +60,7 @@ def test_builder_injects_prior_events_even_without_episodes(memory_svc, monkeypa
             payload={"position_name": "前高压力", "bias": "bearish", "quality": "high"},
         ),
         _event(102, event_at="2026-12-27T09:00:00"),  # same analysis date excluded
+        _event(103, contract="RB2709", event_at="2026-12-19T09:00:00"),  # wrong historical contract
     ])
 
     monkeypatch.setattr(
@@ -76,6 +77,7 @@ def test_builder_injects_prior_events_even_without_episodes(memory_svc, monkeypa
     assert "trend_position/position_signal" in ctx.event_text
     assert "合约 RB2705" in ctx.event_text
     assert "2026-12-27T09:00:00" not in ctx.event_text
+    assert "RB2709" not in ctx.event_text
     with memory_svc._connect() as conn:
         rows = conn.execute(
             "SELECT segment FROM memory_injections WHERE run_id='event-only'"
