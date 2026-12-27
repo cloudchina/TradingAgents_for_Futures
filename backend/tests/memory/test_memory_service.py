@@ -31,7 +31,7 @@ def test_migrate_applies_schema_v1(memory_svc: MemoryService):
         assert cur.fetchone()[0] == CURRENT_SCHEMA_VERSION
         for tbl in (
             "episodes", "semantics", "relation_metrics",
-            "notes", "consolidation_runs", "memory_injections",
+            "notes", "consolidation_runs", "memory_injections", "memory_events", "memory_event_cursors",
         ):
             cur = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
@@ -192,3 +192,32 @@ def test_memory_injection_write(memory_svc: MemoryService):
     )
     inj_id = memory_svc.write_injection(inj)
     assert inj_id > 0
+
+
+
+def test_monitor_event_write_is_idempotent_and_advances_cursor(memory_svc: MemoryService):
+    record = {
+        "source_event_id": 17,
+        "item_id": "monitor-1",
+        "symbol": "RB",
+        "contract": "RB2705",
+        "event_type": "falsified",
+        "event_at": "2026-12-27 10:05:00",
+        "payload": {"rule_version": "v2", "proof": {"status": "falsified"}},
+    }
+    assert memory_svc.get_event_cursor("position_monitor") == 0
+    assert memory_svc.write_monitor_events([record], 17) == 1
+    assert memory_svc.write_monitor_events([record], 17) == 0
+    assert memory_svc.get_event_cursor("position_monitor") == 17
+
+    events = memory_svc.list_memory_events("RB")
+    assert len(events) == 1
+    assert events[0]["source_event_id"] == 17
+    assert events[0]["contract"] == "RB2705"
+    assert events[0]["payload"]["rule_version"] == "v2"
+
+
+def test_monitor_event_cursor_never_moves_backwards(memory_svc: MemoryService):
+    memory_svc.write_monitor_events([], 25)
+    memory_svc.write_monitor_events([], 12)
+    assert memory_svc.get_event_cursor("position_monitor") == 25
