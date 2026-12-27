@@ -371,7 +371,9 @@ class AnalysisManager:
 
         # contract：审计字段，取自 commodity_service；缺失为 None
         try:
-            contract = commodity_service.get_dominant_contract(commodity) or None
+            contract = commodity_service.get_dominant_contract(
+                commodity, as_of_date=task.analysis_date
+            ) or None
         except Exception:
             contract = None
 
