@@ -117,3 +117,38 @@ def test_builder_fails_closed_when_historical_contract_is_unknown(memory_svc, mo
     )
     assert ctx.event_text == ""
     assert called == []
+
+
+def test_event_formatter_preserves_track_outcome_and_import_state_labels():
+    text = MemoryContextBuilder._format_memory_events([{
+        "source": "trend_position",
+        "event_type": "position_track_outcome",
+        "event_at": "2026-12-26T15:00:00",
+        "contract": "RB2705",
+        "item_id": "RB",
+        "payload": {
+            "entry_date": "2026-12-19",
+            "entry_code": "resistance_break",
+            "days_tracked": 5,
+            "max_favorable_pct": 0.032,
+            "max_adverse_pct": 0.011,
+            "status": "done",
+        },
+    }, {
+        "source": "position_monitor",
+        "event_type": "falsified",
+        "event_at": "2026-12-25T10:00:00",
+        "contract": "RB2705",
+        "item_id": "monitor-item-1",
+        "payload": {
+            "item_state_at_import": {
+                "hypothesis": {"status": "falsified"},
+                "last_proof": {"reason": "close below invalidation"},
+            }
+        },
+    }])
+
+    assert "entry_date=2026-12-19" in text
+    assert "max_favorable_pct=0.032" in text
+    assert "item monitor-item-1" in text
+    assert "导入时状态" in text
