@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field
@@ -376,6 +377,86 @@ class OutcomeService:
             f"not_due={stats['not_due']}"
         )
         return stats
+
+    def evaluate_episode_independently(
+        self, ep: Episode, as_of: Optional[str] = None, persist_event: bool = True
+    ) -> Dict[str, Any]:
+        """独立价格证据评估：只读取 analysis_date 之后的历史价格，不修改 Episode。
+
+        评估沿用本服务的交易日历和主连换月复权口径；当前 OHLC 文件只保证收盘价，
+        因此 MFE/MAE 明确标注为 close-based，不能冒充盘中 high/low 极值。
+        """
+        today = as_of or date.today().isoformat()
+        horizon = max(1, int(ep.horizon or 10))
+        target = self.calendar.trading_days_after(ep.analysis_date, horizon)
+        base = {
+            "evaluator": "independent_price_evaluator",
+            "evaluator_version": "1.0",
+            "episode_id": ep.id,
+            "symbol": (ep.symbol or "").upper(),
+            "contract_at_analysis": ep.contract,
+            "as_of_date": ep.analysis_date,
+            "evaluation_as_of": today,
+            "horizon_trading_days": horizon,
+            "price_basis": "adjusted_main_continuous_close",
+        }
+        if target is None:
+            return {**base, "status": "unverifiable", "reason": "no_calendar"}
+        if today < target:
+            return {**base, "status": "not_due", "target_date": target}
+        raw = self._resolve_one(ep, target)
+        if raw is None or raw.get("unverifiable_reason"):
+            return {
+                **base, "status": "unverifiable", "target_date": target,
+                "reason": (raw or {}).get("unverifiable_reason", "no_csv"),
+            }
+
+        series = self.load_price_series(ep.symbol)
+        lo = series.index_of(ep.analysis_date) if series else None
+        hi = series.index_of(target) if series else None
+        if series is None or lo is None or hi is None or hi <= lo:
+            return {**base, "status": "unverifiable", "target_date": target, "reason": "no_price"}
+        returns, rolled, degraded = self.window_returns(series, lo, hi)
+        direction = (ep.direction or "").lower()
+        sign = 1.0 if direction == "long" else (-1.0 if direction == "short" else 0.0)
+        favorable = [sign * value for value in returns] if sign else [abs(value) for value in returns]
+        adverse = [-sign * value for value in returns] if sign else [abs(value) for value in returns]
+        quality = []
+        if not series.has_contract_map:
+            quality.append("contract_map_missing")
+        if degraded:
+            quality.append("roll_adjustment_degraded")
+        result = {
+            **base,
+            "status": "evaluated",
+            "target_date": target,
+            "direction": direction,
+            "hit": raw["hit"],
+            "realized_return": raw["realized_return"],
+            "mfe_close": round(max(0.0, max(favorable)), 6),
+            "mae_close": round(max(0.0, max(adverse)), 6),
+            "holding_days": hi - lo,
+            "rolled": bool(rolled),
+            "contracts_in_window": series.contracts_in(lo, hi),
+            "data_quality": "degraded" if quality else "complete",
+            "data_quality_flags": quality,
+        }
+        if persist_event and ep.id is not None:
+            identity = f"{ep.id}|{ep.symbol}|{ep.analysis_date}|{horizon}|{target}|1.0"
+            event_id = int(hashlib.sha256(identity.encode("utf-8")).hexdigest()[:15], 16)
+            try:
+                self.svc.write_external_events("independent_price_evaluation", [{
+                    "source_event_id": event_id,
+                    "item_id": str(ep.id),
+                    "symbol": ep.symbol,
+                    "contract": ep.contract or "",
+                    "event_type": "episode_price_evaluation",
+                    "event_at": target,
+                    "payload": result,
+                }])
+            except Exception as exc:
+                logger.warning(f"[outcome] 独立评估事件写入失败 episode={ep.id}: {str(exc)[:120]}")
+        return result
 
     def _bump_injections(self, ep: Episode, outcome: Dict[str, Any]) -> int:
         """【三评 B】把本次注入的 semantic × 本次 outcome.hit 回写到 invoked_count。
