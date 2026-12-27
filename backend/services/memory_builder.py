@@ -111,14 +111,28 @@ class MemoryContextBuilder:
         """
         ctx = MemoryContext(symbol=symbol, analysis_date=analysis_date, run_id=run_id)
         # AnalysisTask 目前只有日期粒度；排除分析当日全部事件，避免盘中未来信息泄漏。
+        # 同时必须按分析日期解析历史主力合约；缺少可靠映射时 fail closed，不混入其它月份合约。
         try:
-            events = self.svc.search_memory_events(
-                symbol=symbol,
-                as_of_exclusive=analysis_date[:10],
-                sources=["position_monitor", "trend_position"],
-                limit=8,
+            from services.commodity_service import commodity_service
+
+            historical_contract = commodity_service.get_dominant_contract(
+                symbol, as_of_date=analysis_date[:10]
             )
-            ctx.event_text = self._format_memory_events(events, budget=600)
+            if historical_contract:
+                events = self.svc.search_memory_events(
+                    symbol=symbol,
+                    contract=historical_contract,
+                    as_of_exclusive=analysis_date[:10],
+                    sources=["position_monitor", "trend_position"],
+                    limit=8,
+                )
+                ctx.event_text = self._format_memory_events(events, budget=600)
+            else:
+                logger.info(
+                    f"[memory_builder] {symbol} 在 {analysis_date[:10]} 无历史主力合约映射，"
+                    "为避免跨合约污染，本次不注入事实事件"
+                )
+                ctx.event_text = ""
         except Exception as e:
             logger.warning(f"[memory_builder] 读事实事件失败 {symbol}: {e}")
             ctx.event_text = ""
