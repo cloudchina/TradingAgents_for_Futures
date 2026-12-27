@@ -76,7 +76,7 @@ class MemoryContext(BaseModel):
             return ""
         header = (
             f"【记忆上下文｜品种 {self.symbol}｜"
-            f"{'有历史结论' if self.has_prior else '首次分析，无历史结论'}】\n"
+            f"{'有历史分析结论' if self.has_prior else '无历史分析结论'}】\n"
             "以下记忆仅供参考，最新数据优先；不要因为是历史结论就照搬。"
         )
         return header + "\n\n" + "\n\n".join(parts) + "\n"
