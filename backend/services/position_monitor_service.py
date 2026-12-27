@@ -913,6 +913,7 @@ class PositionMonitorService:
             return {"item": self.get_item(item_id, include_alerts=False), "error": str(e)[:300]}
         state = self._symbol_state(daily, hourly)
         self._evaluate_item_with_state(item, state)
+        self._sync_memory_events()
         return {"item": self.get_item(item_id)}
 
     def evaluate_all(self, fetch: bool = True) -> dict:
@@ -951,8 +952,23 @@ class PositionMonitorService:
                     logger.exception(f"盯盘评估失败 {item['id']}: {e}")
                     self._mark_data_error(item, e)
                     failed += 1
+        self._sync_memory_events()
         logger.info(f"盯盘评估完成：{len(grouped)} 个品种，成功 {ok} 项，失败 {failed} 项")
         return {"items": len(items), "ok": ok, "failed": failed, "skipped": 0}
+
+    @staticmethod
+    def _sync_memory_events() -> None:
+        """跨库事件回流失败不得影响盯盘评估或提醒主流程。"""
+        try:
+            from services.memory_event_bridge import memory_event_bridge
+            result = memory_event_bridge.sync()
+            if result.get("scanned"):
+                logger.info(
+                    f"盯盘事件回流记忆：扫描 {result['scanned']}，"
+                    f"新增 {result['imported']}，游标 {result['cursor']}"
+                )
+        except Exception as e:
+            logger.warning(f"盯盘事件回流记忆失败（不影响盯盘）：{e}")
 
     # ------------------------------------------------------------------ 展示辅助
 
