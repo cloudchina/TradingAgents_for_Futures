@@ -311,11 +311,17 @@ class MemoryContextBuilder:
             details: List[str] = []
             for key in (
                 "position_name", "position_code", "bias", "quality", "proof_status",
-                "status", "closed_reason", "hypothesis", "item_state_at_import",
+                "status", "closed_reason", "item_state_at_import",
             ):
                 value = payload.get(key)
                 if value not in (None, "", [], {}):
                     details.append(f"{key}={str(value)[:80]}")
+            source_detail = payload.get("detail")
+            if isinstance(source_detail, dict):
+                for key in ("action", "strength", "reason", "from_status", "to_status"):
+                    value = source_detail.get(key)
+                    if value not in (None, ""):
+                        details.append(f"{key}={str(value)[:60]}")
             line = (
                 f"- [来源事实] {event_at}｜{source}/{event_type}｜合约 {contract}"
                 + (f"｜{'；'.join(details)}" if details else "")
