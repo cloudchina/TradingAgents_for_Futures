@@ -119,9 +119,35 @@ class CommodityService:
         """获取所有品种代码"""
         return [c["symbol"] for c in self._load_config().get("commodities", [])]
 
-    def get_dominant_contract(self, symbol: str) -> str:
-        """获取品种的主力合约代码（真实具体合约；缓存缺失时回退本地主力合约库）"""
+    def get_dominant_contract(
+        self, symbol: str, as_of_date: Optional[str] = None
+    ) -> str:
+        """获取真实具体主力合约。
+
+        指定 as_of_date 时只读取本地主力合约历史表中该日期及之前最近一条记录；
+        不回退当前 YAML 缓存或最新记录，避免历史分析错误使用今天的主力合约。
+        不指定日期时保留原有“当前主力合约”行为。
+        """
         symbol = symbol.upper()
+        if as_of_date:
+            try:
+                target = pd.to_datetime(str(as_of_date)[:10], errors="raise")
+                df = self._main_contract_store()._read_local(symbol)
+                if df is None or df.empty:
+                    return ""
+                dates = pd.to_datetime(df["date"], errors="coerce")
+                valid = df.loc[dates.notna()].copy()
+                valid["_date"] = dates[dates.notna()]
+                valid = valid[valid["_date"] <= target]
+                if valid.empty:
+                    return ""
+                row = valid.sort_values("_date").iloc[-1]
+                contract = str(row.get("dominant_contract", "") or "").strip()
+                return "" if contract.lower() == "nan" else contract
+            except Exception as e:
+                logger.warning(f"读取 {symbol} 截至 {as_of_date} 的历史主力合约失败: {e}")
+                return ""
+
         cache = self._load_dominant_cache()
         if cache.get(symbol):
             return cache[symbol]
