@@ -62,7 +62,7 @@
           </el-col>
         </el-row>
 
-        <el-tabs v-model="activeTab" class="memory-tabs">
+        <el-tabs v-model="activeTab" class="memory-tabs" @tab-change="handleTabChange">
           <!-- 短期记忆 -->
           <el-tab-pane label="📅 短期记忆" name="stm">
             <el-table :data="detail.stm" size="small" border max-height="420">
@@ -428,6 +428,10 @@ async function loadAll() {
   } finally {
     loading.value = false
   }
+}
+
+async function handleTabChange(name) {
+  if (name === "track-audits") await loadAuditReviews()
 }
 
 async function loadAuditReviews() {
