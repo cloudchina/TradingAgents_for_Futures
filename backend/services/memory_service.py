@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -878,6 +879,91 @@ class MemoryService:
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         result: List[Dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["payload"] = json.loads(item.get("payload") or "{}")
+            except Exception:
+                item["payload"] = {}
+            result.append(item)
+        return result
+
+    def record_position_track_audit_review(
+        self, audit_event_id: int, decision: str, reviewer: str, note: str = "",
+    ) -> int:
+        """Append an immutable human review decision for a price-audit event.
+
+        decision is confirmed, rejected, or reopened. Reopening does not erase
+        earlier decisions; it appends a new event so the full review history
+        remains auditable.
+        """
+        allowed = {"confirmed", "rejected", "reopened"}
+        decision = str(decision or "").strip().lower()
+        reviewer = str(reviewer or "").strip()
+        if decision not in allowed:
+            raise ValueError(f"decision must be one of {sorted(allowed)}")
+        if not reviewer:
+            raise ValueError("reviewer is required")
+        if int(audit_event_id) <= 0:
+            raise ValueError("audit_event_id must be positive")
+
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM memory_events WHERE id=? AND source=? "
+                "AND event_type=?",
+                (int(audit_event_id), "position_track_price_audit",
+                 "position_track_price_audit"),
+            ).fetchone()
+        if row is None:
+            raise ValueError("target audit event not found")
+        target = dict(row)
+        try:
+            target_payload = json.loads(target.get("payload") or "{}")
+        except Exception:
+            target_payload = {}
+        if target_payload.get("review_flag") != "review_required":
+            raise ValueError("target audit event does not require review")
+
+        reviewed_at = datetime.now().isoformat()
+        identity = "|".join((
+            str(audit_event_id), decision, reviewer, reviewed_at,
+        ))
+        source_event_id = int(hashlib.sha256(identity.encode("utf-8")).hexdigest()[:15], 16)
+        record = {
+            "source_event_id": source_event_id,
+            "item_id": target.get("item_id") or "",
+            "symbol": target.get("symbol") or "",
+            "contract": target.get("contract") or "",
+            "event_type": "position_track_audit_review",
+            "event_at": reviewed_at,
+            "payload": {
+                "audit_memory_event_id": int(audit_event_id),
+                "audit_source_event_id": target.get("source_event_id"),
+                "decision": decision,
+                "reviewer": reviewer,
+                "note": str(note or "").strip(),
+                "reviewed_at": reviewed_at,
+                "review_schema_version": "v1",
+            },
+        }
+        self.write_external_events("position_track_audit_review", [record])
+        return source_event_id
+
+    def list_position_track_audit_review_history(
+        self, audit_event_id: int,
+    ) -> List[Dict[str, Any]]:
+        """Return append-only human review decisions for one audit event."""
+        if int(audit_event_id) <= 0:
+            return []
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM memory_events WHERE source=? AND event_type=? "
+                "AND json_extract(payload, '$.audit_memory_event_id')=? "
+                "ORDER BY event_at ASC, id ASC",
+                ("position_track_audit_review", "position_track_audit_review",
+                 int(audit_event_id)),
+            ).fetchall()
+        result = []
         for row in rows:
             item = dict(row)
             try:
