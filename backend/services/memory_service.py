@@ -856,6 +856,37 @@ class MemoryService:
             result.append(item)
         return result
 
+    def list_position_track_audit_reviews(
+        self, symbol: Optional[str] = None, limit: int = 100, offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """列出需要人工复核的终态轨迹价格审计；不注入分析 prompt。"""
+        clauses = [
+            "source=?", "event_type=?",
+            "json_extract(payload, '$.review_flag')=?",
+        ]
+        params: List[Any] = [
+            "position_track_price_audit", "position_track_price_audit", "review_required",
+        ]
+        if symbol:
+            clauses.append("UPPER(symbol)=UPPER(?)")
+            params.append(str(symbol).strip())
+        params.extend([max(1, min(int(limit), 500)), max(0, int(offset))])
+        sql = (
+            "SELECT * FROM memory_events WHERE " + " AND ".join(clauses)
+            + " ORDER BY event_at DESC, id DESC LIMIT ? OFFSET ?"
+        )
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        result: List[Dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["payload"] = json.loads(item.get("payload") or "{}")
+            except Exception:
+                item["payload"] = {}
+            result.append(item)
+        return result
+
     def list_memory_events(self, symbol: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
         """运维/审计列表；分析 prompt 应使用带 as-of 的 search_memory_events。"""
         sql = "SELECT * FROM memory_events"
