@@ -233,3 +233,26 @@ def test_export_includes_monitor_events_and_cursor(memory_svc: MemoryService):
     assert len(exported["memory_events"]) == 1
     assert exported["memory_events"][0]["source_event_id"] == 9
     assert exported["memory_event_cursors"][0]["last_event_id"] == 9
+
+
+def test_position_track_audit_review_queue_filters_and_paginates(memory_svc: MemoryService):
+    def add(event_id, symbol, review_flag, event_at):
+        memory_svc.write_external_events("position_track_price_audit", [{
+            "source_event_id": event_id, "symbol": symbol, "contract": "RB2705",
+            "event_type": "position_track_price_audit", "event_at": event_at,
+            "payload": {"review_flag": review_flag, "track_status": "invalidated"},
+        }])
+
+    add(1, "RB", "review_required", "2026-12-27")
+    add(2, "RB", "no_directional_conflict_detected", "2026-12-28")
+    add(3, "CU", "review_required", "2026-12-29")
+    add(4, "RB", "review_required", "2026-12-30")
+
+    all_reviews = memory_svc.list_position_track_audit_reviews(limit=10)
+    assert [e["source_event_id"] for e in all_reviews] == [4, 3, 1]
+    rb_reviews = memory_svc.list_position_track_audit_reviews(symbol="rb", limit=1)
+    assert [e["source_event_id"] for e in rb_reviews] == [4]
+    rb_next = memory_svc.list_position_track_audit_reviews(symbol="RB", limit=1, offset=1)
+    assert [e["source_event_id"] for e in rb_next] == [1]
+    assert rb_next[0]["payload"]["review_flag"] == "review_required"
+
