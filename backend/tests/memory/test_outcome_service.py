@@ -314,6 +314,28 @@ def test_independent_short_evaluation_marks_contract_quality(svc, days):
     assert "contract_map_missing" in result["data_quality_flags"]
 
 
+def test_position_track_audit_flags_directional_divergence_without_mutating_track(svc, memory_svc, days):
+    track = {
+        "status": "invalidated", "entry_date": days[0], "last_eval_date": days[6],
+        "closed_at": days[6], "closed_reason": "ATR invalidation", "bias": "偏多",
+        "entry_close": RAW[0], "days_tracked": 6, "max_favorable_pct": 8.0,
+        "max_adverse_pct": -2.0, "contract": CONTRACT_OLD,
+    }
+    before = dict(track)
+    first = svc.audit_position_track_independently("JM", track, as_of=days[10])
+    second = svc.audit_position_track_independently("JM", track, as_of=days[10])
+    assert first["audit_status"] == "evaluated"
+    assert first["price_direction_at_close"] == "favorable"
+    assert first["review_flag"] == "review_required"
+    assert first["track_status"] == "invalidated"
+    assert first["price_basis"] == "adjusted_main_continuous_close"
+    assert track == before  # audit must never rewrite the source track
+    assert second == first
+    events = memory_svc.list_memory_events("JM", limit=20)
+    audits = [e for e in events if e["source"] == "position_track_price_audit"]
+    assert len(audits) == 1
+    assert audits[0]["payload"]["review_flag"] == "review_required"
+
 # ─────────────────────────────────────────────────────────────
 # 统计
 # ─────────────────────────────────────────────────────────────
