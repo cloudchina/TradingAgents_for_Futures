@@ -842,3 +842,11 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - `reopened` 不删除或覆盖先前结论；`list_position_track_audit_review_history()` 按时间顺序返回完整追加式历史。原始 `position_track_price_audit` 事件始终不变。
 - 该机制不自动把人工结论转成 Episode outcome 或 Semantic，不影响策略和交易执行。复核身份目前由调用方传入，生产 UI/API 接入时还需由认证层提供可信身份，不能把客户端任意字符串视为权限认证。
 - 新增测试覆盖确认、重新打开、历史顺序、原始审计不可变以及非法目标/决策拒绝。
+
+
+### 11.11 人工复核状态队列（2026-12-28）
+
+- 新增 `MemoryService.list_position_track_audit_review_queue()`，在只读复核清单上关联每条审计事件的最新人工决策，返回 `pending`、`confirmed` 或 `rejected` 状态，并附最新复核人、时间、备注等事件载荷。
+- 没有人工决策时为 `pending`；最新决策为 `confirmed` 或 `rejected` 时显示对应状态；最新决策为 `reopened` 时重新回到 `pending`，但完整历史仍保留在独立复核事件中。
+- 支持品种过滤、状态过滤、limit/offset 分页；不修改原始价格审计事件，不将复核状态注入 AI 分析上下文，也不改变 Episode、Semantic 或交易行为。
+- 回归测试覆盖初始待处理、确认、驳回、重新打开、状态过滤与历史保留。复核人身份仍必须在未来 API/UI 层由可信认证上下文提供，不能信任客户端自由填写的 reviewer 字符串。
