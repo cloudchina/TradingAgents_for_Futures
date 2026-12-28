@@ -807,3 +807,12 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - 有缺失主力合约映射或换月复权降级时，结果明确标记 `degraded`；这些样本可供审计，但不应与完整质量样本混为一谈。
 - 评估结果以 `independent_price_evaluation` 来源写入 `memory_events`，按 Episode、日期、horizon、目标日和 evaluator version 派生稳定事件 ID；重复执行幂等。写入失败只 warning，不影响原有复盘流程。
 - 该评估不自动巩固 Semantic，不覆盖既有盯盘轨迹状态；后续再单独建立 position_track 与 Episode 的差异审计。
+
+
+### 11.7 趋势关键位置终态轨迹独立价格审计（2026-12-28）
+
+- 对 invalidated / done 终态轨迹，使用 OutcomeService.audit_position_track_independently 按 entry_date 至 last_eval_date 复算复权主连收盘价方向、close-based MFE/MAE、换月与数据质量。
+- 轨迹原始 max_favorable_pct / max_adverse_pct 是日内 high/low 口径，独立评估是收盘口径；两组数值分开保存，绝不直接相减或宣称不一致。
+- 仅当方向证据值得复核时标记 review_required：invalidated 但收盘方向有利，或 done 但收盘方向不利。该标记是人工审阅提示，不代表轨迹状态错误；ATR、结构破坏、区间突破等规则可能先于收盘方向变化触发。
+- 审计写入 position_track_price_audit 事实事件，按品种、入场日、结束日、状态和审计版本幂等；不修改 tracks.json、原始 position_track_outcome 或 Episode。
+- 缺行情、缺合约映射、复权失败均显式标记；没有足够价格证据时不生成方向结论。
