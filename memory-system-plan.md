@@ -833,3 +833,12 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - 一个轨迹入场日若有多个 canonical Episode，逐条返回候选及各自原因；只有满足全部条件的候选才标记 `strong_exact`。没有同日 Episode 时明确返回 `episode_not_found_on_track_entry_date`。
 - 当前关联是研究审阅用的只读候选结果，不创建持久化 link 事件、不自动合并证据、不影响价格审计复核清单、命中率、Semantic 或交易决策。后续若要持久化关联，需先验证样本并定义人工确认/撤销流程。
 - 回归测试覆盖精确匹配，以及合约与方向任一不符时的 fail-closed 行为。
+
+
+### 11.10 人工复核决策与不可变审计历史（2026-12-28）
+
+- 新增 `MemoryService.record_position_track_audit_review()`，允许对确实存在且 `review_flag=review_required` 的价格审计事件追加 `confirmed`、`rejected` 或 `reopened` 决策。
+- 每条人工决策作为独立 `position_track_audit_review` 事实事件写入 `memory_events`，记录目标审计事件 ID、来源事件 ID、复核人、决策、备注和时间；目标不存在、目标不需复核、复核人缺失或决策值非法时拒绝写入。
+- `reopened` 不删除或覆盖先前结论；`list_position_track_audit_review_history()` 按时间顺序返回完整追加式历史。原始 `position_track_price_audit` 事件始终不变。
+- 该机制不自动把人工结论转成 Episode outcome 或 Semantic，不影响策略和交易执行。复核身份目前由调用方传入，生产 UI/API 接入时还需由认证层提供可信身份，不能把客户端任意字符串视为权限认证。
+- 新增测试覆盖确认、重新打开、历史顺序、原始审计不可变以及非法目标/决策拒绝。
