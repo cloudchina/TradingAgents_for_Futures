@@ -18,7 +18,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from loguru import logger
 
@@ -743,6 +743,31 @@ class MemoryService:
             ).fetchone()
         return int(row["last_event_id"]) if row else 0
 
+    def event_exists(self, source: str, source_event_id: int) -> bool:
+        """判断某来源事件是否已落库；供桥接做增量计算，避免重复解析价格。"""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM memory_events WHERE source=? AND source_event_id=? LIMIT 1",
+                (str(source), str(source_event_id)),
+            ).fetchone()
+        return row is not None
+
+    def list_evaluated_episode_ids(self) -> Set[int]:
+        """已生成独立价格评估事件的 episode id 集合（增量评估用）。"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT item_id FROM memory_events "
+                "WHERE source='independent_price_evaluation' "
+                "AND event_type='episode_price_evaluation'"
+            ).fetchall()
+        ids = set()
+        for row in rows:
+            try:
+                ids.add(int(row["item_id"]))
+            except (TypeError, ValueError):
+                continue
+        return ids
+
     def write_monitor_events(self, records: List[Dict[str, Any]], last_seen_id: int) -> int:
         """幂等写入一批盯盘事件，并推进来源水位。
 
@@ -888,16 +913,29 @@ class MemoryService:
             result.append(item)
         return result
 
-    def list_position_track_audit_review_queue(
-        self, symbol: Optional[str] = None, status: str = "all",
-        limit: int = 100, offset: int = 0,
-    ) -> List[Dict[str, Any]]:
-        """列出审计复核队列，并附带最新决策；不修改原始审计事件。"""
+    @staticmethod
+    def _audit_review_queue_from() -> str:
+        """复核队列的 FROM/JOIN 片段：每条审计事件挂接最新人工决策。"""
+        return """
+            FROM memory_events AS a
+            LEFT JOIN memory_events AS r
+              ON r.id = (
+                SELECT rr.id FROM memory_events AS rr
+                WHERE rr.source='position_track_audit_review'
+                  AND rr.event_type='position_track_audit_review'
+                  AND json_extract(rr.payload, '$.audit_memory_event_id')=a.id
+                ORDER BY rr.event_at DESC, rr.id DESC LIMIT 1
+              )
+        """
+
+    @staticmethod
+    def _audit_review_queue_filters(
+        symbol: Optional[str], status: str,
+    ) -> Tuple[List[str], List[Any]]:
+        """校验状态并构造复核队列的 WHERE 条件（列表与计数共用）。"""
         status = str(status or "all").strip().lower()
         if status not in {"all", "pending", "confirmed", "rejected"}:
             raise ValueError("status must be all, pending, confirmed, or rejected")
-        page_size = max(1, min(int(limit), 500))
-        start = max(0, int(offset))
         clauses = [
             "a.source=?", "a.event_type=?",
             "json_extract(a.payload, '$.review_flag')=?",
@@ -917,20 +955,35 @@ class MemoryService:
         if status != "all":
             clauses.append(status_expr + "=?")
             params.append(status)
+        return clauses, params
+
+    def count_position_track_audit_reviews(
+        self, symbol: Optional[str] = None, status: str = "all",
+    ) -> int:
+        """按品种/状态统计复核队列总数（分页用）。"""
+        clauses, params = self._audit_review_queue_filters(symbol, status)
+        sql = (
+            "SELECT COUNT(*) AS total " + self._audit_review_queue_from()
+            + " WHERE " + " AND ".join(clauses)
+        )
+        with self._connect() as conn:
+            row = conn.execute(sql, params).fetchone()
+        return int(row["total"] if row else 0)
+
+    def list_position_track_audit_review_queue(
+        self, symbol: Optional[str] = None, status: str = "all",
+        limit: int = 100, offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """列出审计复核队列，并附带最新决策；不修改原始审计事件。"""
+        clauses, params = self._audit_review_queue_filters(symbol, status)
+        page_size = max(1, min(int(limit), 500))
+        start = max(0, int(offset))
         sql = """
             SELECT a.*,
                    r.id AS latest_review_id,
                    r.event_at AS latest_review_at,
                    r.payload AS latest_review_payload
-            FROM memory_events AS a
-            LEFT JOIN memory_events AS r
-              ON r.id = (
-                SELECT rr.id FROM memory_events AS rr
-                WHERE rr.source='position_track_audit_review'
-                  AND rr.event_type='position_track_audit_review'
-                  AND json_extract(rr.payload, '$.audit_memory_event_id')=a.id
-                ORDER BY rr.event_at DESC, rr.id DESC LIMIT 1
-              )
+        """ + self._audit_review_queue_from() + """
             WHERE """ + " AND ".join(clauses) + """
             ORDER BY a.event_at DESC, a.id DESC
             LIMIT ? OFFSET ?

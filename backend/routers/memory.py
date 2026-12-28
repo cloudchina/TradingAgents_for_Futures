@@ -13,6 +13,8 @@
 - POST /api/memory/relations/refresh 重算动态相关（阶段2+5）
 - POST /api/memory/note + GET/DELETE /api/memory/notes  人工记忆（阶段5）
 - POST /api/memory/semantics/{id}/review  语义记忆人工覆盖（阶段5）
+- GET  /api/memory/position-track-audits/reviews  终态轨迹审计复核队列（分页）
+- POST /api/memory/position-track-audits/reviews/{id}  追加人工复核决策
 
 路由前缀统一用 /api/memory/symbols/{symbol}，避免路径参数吞掉 relations/stats
 （【二评】已确认）。
@@ -43,6 +45,13 @@ class ReviewRequest(BaseModel):
     """语义记忆人工覆盖请求。"""
     action: str = Field(description="activate | force_draft | archive | restore")
     reviewer: str = ""
+
+
+class AuditReviewRequest(BaseModel):
+    """终态轨迹审计人工复核请求。"""
+    decision: str = Field(description="confirmed | rejected | reopened")
+    reviewer: str = ""
+    note: str = ""
 
 
 @router.get("/health")
@@ -220,14 +229,18 @@ async def list_position_track_audit_reviews(
     limit: int = 100,
     offset: int = 0,
 ) -> Dict[str, Any]:
-    """只读终态轨迹审计复核队列。"""
+    """只读终态轨迹审计复核队列（服务端状态过滤 + 分页）。"""
     try:
         reviews = memory_service.list_position_track_audit_review_queue(
             symbol=symbol, status=status, limit=limit, offset=offset,
         )
+        total = memory_service.count_position_track_audit_reviews(
+            symbol=symbol, status=status,
+        )
         return {
             "status": "ok",
             "count": len(reviews),
+            "total": total,
             "symbol": symbol.upper() if symbol else None,
             "review_status": status,
             "limit": max(1, min(limit, 500)),
@@ -235,6 +248,28 @@ async def list_position_track_audit_reviews(
             "reviews": reviews,
         }
     except ValueError as e:
+        return {"status": "failed", "error": str(e)}
+
+
+@router.post("/position-track-audits/reviews/{audit_event_id}")
+async def submit_position_track_audit_review(
+    audit_event_id: int, req: AuditReviewRequest,
+) -> Dict[str, Any]:
+    """追加人工复核决策；原始审计事件保持不变。"""
+    try:
+        source_event_id = memory_service.record_position_track_audit_review(
+            audit_event_id, req.decision, req.reviewer or "human", req.note,
+        )
+        return {
+            "status": "ok",
+            "audit_event_id": audit_event_id,
+            "source_event_id": source_event_id,
+            "decision": req.decision,
+        }
+    except ValueError as e:
+        return {"status": "failed", "error": str(e)}
+    except Exception as e:
+        logger.error(f"轨迹审计复核写入失败 {audit_event_id}: {e}")
         return {"status": "failed", "error": str(e)}
 
 

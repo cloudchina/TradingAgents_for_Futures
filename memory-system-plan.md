@@ -781,7 +781,7 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 
 ### 11.4 当前实现边界与非目标
 
-当前分支已完成两条事件采集桥接、基础持久化、结构化 as-of 检索，以及历史事实事件进入 MemoryContext 的基础接入；事件级检索评分、历史主力合约精确过滤、自动语义巩固仍属于后续工作。当前实现不改变价格算法、关键位置判断、证伪规则、盯盘状态机、动作派发或真实交易逻辑。
+当前分支已完成两条事件采集桥接、基础持久化、结构化 as-of 检索、按分析日解析历史主力合约并精确过滤，以及历史事实事件进入 MemoryContext 的基础接入；事件级检索评分、自动语义巩固仍属于后续工作。当前实现不改变价格算法、关键位置判断、证伪规则、盯盘状态机、动作派发或真实交易逻辑。
 
 ### 11.5 已实现代码与测试位置
 
@@ -806,6 +806,7 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - 结果包含评估器版本、目标日期、方向命中、期末收益、MFE/MAE、窗口内合约、换月情况与数据质量标记；当前本地 OHLC 契约只保证收盘价，故字段命名为 `mfe_close` / `mae_close`，不声称是盘中 high/low 极值。
 - 有缺失主力合约映射或换月复权降级时，结果明确标记 `degraded`；这些样本可供审计，但不应与完整质量样本混为一谈。
 - 评估结果以 `independent_price_evaluation` 来源写入 `memory_events`，按 Episode、日期、horizon、目标日和 evaluator version 派生稳定事件 ID；重复执行幂等。写入失败只 warning，不影响原有复盘流程。
+- 独立评估已接入每日复盘回填调度（`backfill_scheduler.run_once`）：回填完成后仅对已 resolved 且尚未写入评估事件的 Episode 执行，已评估样本直接跳过，避免每日全量重算。
 - 该评估不自动巩固 Semantic，不覆盖既有盯盘轨迹状态；后续再单独建立 position_track 与 Episode 的差异审计。
 
 
@@ -815,6 +816,7 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - 轨迹原始 max_favorable_pct / max_adverse_pct 是日内 high/low 口径，独立评估是收盘口径；两组数值分开保存，绝不直接相减或宣称不一致。
 - 仅当方向证据值得复核时标记 review_required：invalidated 但收盘方向有利，或 done 但收盘方向不利。该标记是人工审阅提示，不代表轨迹状态错误；ATR、结构破坏、区间突破等规则可能先于收盘方向变化触发。
 - 审计写入 position_track_price_audit 事实事件，按品种、入场日、结束日、状态和审计版本幂等；不修改 tracks.json、原始 position_track_outcome 或 Episode。
+- 桥接在审计前按稳定事件 ID 检查是否已落库，已审计轨迹不再重算价格区间与换月因子；仅当结束日或状态变化导致事件 ID 变化时才重新审计，避免每次快照刷新全量串行计算历史轨迹。
 - 缺行情、缺合约映射、复权失败均显式标记；没有足够价格证据时不生成方向结论。
 
 11.8 终态轨迹价格审计复核清单（2026-12-28）
@@ -854,8 +856,8 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 
 ### 11.12 复核队列只读 API 与前端入口（2026-12-28）
 
-- 新增只读接口：`GET /api/memory/position-track-audits/reviews`，支持 symbol/status/limit/offset；以及 `GET /api/memory/position-track-audits/reviews/{audit_event_id}/history`，读取完整 append-only 复核历史。
-- 记忆体系页面新增“轨迹审计复核”标签页，展示待复核/已确认/已驳回队列，并允许查看单条审计的历史决策；队列在数据库层完成状态过滤与分页，避免先加载全部审计记录再切页。
+- 新增只读接口：`GET /api/memory/position-track-audits/reviews`，支持 symbol/status/limit/offset，并返回当前页条数与过滤后总数；以及 `GET /api/memory/position-track-audits/reviews/{audit_event_id}/history`，读取完整 append-only 复核历史。
+- 记忆体系页面新增“轨迹审计复核”标签页，展示待复核/已确认/已驳回队列，并允许查看单条审计的历史决策；队列在数据库层完成状态过滤与分页，前端按页加载且状态切换时回到第一页。
+- 新增 `POST /api/memory/position-track-audits/reviews/{audit_event_id}`，接受 `confirmed` / `rejected` / `reopened` 并追加写入复核事件；页面提供复核对话框（复核人 + 备注），提交后刷新队列。
 - 新增前端 CI 工作流 `.github/workflows/frontend-build.yml`，对前端改动执行 `npm ci && npm run build`。
-- 当前页面明确标注为只读，不开放复核写入按钮。仓库现有路由没有可复用的认证用户身份依赖，现存语义复核 API 仍由请求体传入 reviewer；在认证体系建立前，不把同样的身份信任缺陷复制到新的价格审计复核写接口。
-- 后续需先确定登录/会话认证方案与用户主体字段，再由后端从可信请求上下文解析 reviewer，并为复核写入增加权限校验、CSRF/来源保护（视认证方式）和 API 测试。
+- 复核人身份当前仍由请求体传入（缺省 `human`），尚未接入可信认证；接入登录/会话后应由后端从可信请求上下文解析 reviewer，并为复核写入增加权限校验、CSRF/来源保护（视认证方式）和 API 测试。

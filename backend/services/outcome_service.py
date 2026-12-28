@@ -127,7 +127,10 @@ class RollAdjuster:
     def _save(self, symbol: str, data: Dict[str, Any]) -> None:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         path = self.cache_dir / f"{symbol.upper()}.json"
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        # 先写临时文件再替换，避免并发读取到半截 JSON
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
 
     def factor_for(
         self, symbol: str, roll_date: str, old_contract: str, new_close: float
@@ -518,8 +521,9 @@ class OutcomeService:
             "review_flag": "review_required" if review else "no_directional_conflict_detected",
         }
         if persist_event:
-            identity = f"{sym}|{entry_date}|{end_date}|{status}|position-track-audit-v1"
-            event_id = int(hashlib.sha256(identity.encode("utf-8")).hexdigest()[:15], 16)
+            event_id = self.position_track_audit_event_id(
+                sym, entry_date, end_date, status
+            )
             try:
                 self.svc.write_external_events("position_track_price_audit", [{
                     "source_event_id": event_id, "item_id": f"{sym}:{entry_date}",
@@ -530,6 +534,53 @@ class OutcomeService:
             except Exception as exc:
                 logger.warning(f"[outcome] 关键位置轨迹审计事件写入失败 {sym}: {str(exc)[:120]}")
         return result
+
+    @staticmethod
+    def position_track_audit_event_id(
+        symbol: str, entry_date: str, end_date: str, status: str,
+    ) -> int:
+        """轨迹审计事件的稳定 ID；桥接用它跳过已审计轨迹。"""
+        identity = f"{symbol}|{entry_date}|{end_date}|{status}|position-track-audit-v1"
+        return int(hashlib.sha256(identity.encode("utf-8")).hexdigest()[:15], 16)
+
+    def evaluate_resolved_episodes_independently(
+        self, symbols: Optional[List[str]] = None, limit: int = 500,
+        as_of: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """对已 resolved 且尚未评估的 Episode 批量做独立价格评估。
+
+        评估事件按 Episode/日期/horizon/目标日/版本派生稳定 ID，重复执行幂等；
+        已写入评估事件的 Episode 直接跳过，避免每日全量重算历史样本。
+        """
+        episodes = self.svc.list_episodes_by_status(
+            EpisodeStatus.RESOLVED.value, symbols
+        )
+        evaluated = self.svc.list_evaluated_episode_ids()
+        pending = [ep for ep in episodes if ep.id not in evaluated][:max(1, int(limit))]
+        stats: Dict[str, Any] = {
+            "scanned": len(episodes),
+            "pending": len(pending),
+            "evaluated": 0,
+            "not_due": 0,
+            "unverifiable": 0,
+        }
+        for ep in pending:
+            try:
+                result = self.evaluate_episode_independently(ep, as_of=as_of)
+            except Exception as e:
+                logger.warning(f"[outcome] 独立评估失败 episode={ep.id}: {str(e)[:120]}")
+                stats["unverifiable"] += 1
+                continue
+            status = result.get("status")
+            if status == "evaluated":
+                stats["evaluated"] += 1
+            elif status == "not_due":
+                stats["not_due"] += 1
+            else:
+                stats["unverifiable"] += 1
+        logger.info(f"[outcome] 独立价格评估 {stats}")
+        return stats
+
     def _bump_injections(self, ep: Episode, outcome: Dict[str, Any]) -> int:
         """【三评 B】把本次注入的 semantic × 本次 outcome.hit 回写到 invoked_count。
 

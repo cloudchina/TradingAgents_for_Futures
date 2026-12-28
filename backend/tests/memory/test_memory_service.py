@@ -255,6 +255,10 @@ def test_position_track_audit_review_queue_filters_and_paginates(memory_svc: Mem
     rb_next = memory_svc.list_position_track_audit_reviews(symbol="RB", limit=1, offset=1)
     assert [e["source_event_id"] for e in rb_next] == [1]
     assert rb_next[0]["payload"]["review_flag"] == "review_required"
+    assert memory_svc.count_position_track_audit_reviews() == 3
+    assert memory_svc.count_position_track_audit_reviews(symbol="rb") == 2
+    assert memory_svc.event_exists("position_track_price_audit", 3) is True
+    assert memory_svc.event_exists("position_track_price_audit", 999) is False
 
 
 def test_episode_track_evidence_link_requires_exact_contract_direction_and_entry_date(memory_svc: MemoryService):
@@ -375,6 +379,9 @@ def test_position_track_audit_review_queue_tracks_latest_state(memory_svc: Memor
     }
     assert memory_svc.list_position_track_audit_review_queue(status="confirmed")[0]["symbol"] == "RB"
     assert memory_svc.list_position_track_audit_review_queue(status="rejected")[0]["symbol"] == "CU"
+    assert memory_svc.count_position_track_audit_reviews(status="confirmed") == 1
+    assert memory_svc.count_position_track_audit_reviews(status="pending") == 0
+    assert memory_svc.count_position_track_audit_reviews(symbol="CU", status="rejected") == 1
 
     memory_svc.record_position_track_audit_review(rb_id, "reopened", "reviewer-C")
     reopened = memory_svc.list_position_track_audit_review_queue(symbol="RB")[0]

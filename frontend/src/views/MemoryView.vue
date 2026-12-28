@@ -246,7 +246,7 @@
           <!-- 终态轨迹审计复核 -->
           <el-tab-pane label="🧾 轨迹审计复核" name="track-audits" lazy>
             <div class="note-toolbar">
-              <el-select v-model="auditStatus" style="width: 150px" @change="loadAuditReviews">
+              <el-select v-model="auditStatus" style="width: 150px" @change="handleAuditStatusChange">
                 <el-option label="全部状态" value="all" />
                 <el-option label="待复核" value="pending" />
                 <el-option label="已确认" value="confirmed" />
@@ -255,7 +255,7 @@
               <el-button size="small" :loading="loadingAuditReviews" @click="loadAuditReviews">
                 刷新队列
               </el-button>
-              <span class="sub-text">当前只开放只读查看；人工决策写入待可信身份认证接入后开放。</span>
+              <span class="sub-text">复核决策以追加事件保存；复核人身份暂由输入提供，登录认证尚未接入。</span>
             </div>
             <el-table :data="auditReviews" size="small" border max-height="420">
               <el-table-column prop="symbol" label="品种" width="80" />
@@ -274,13 +274,24 @@
               <el-table-column label="最新备注" min-width="220" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.latest_review?.payload?.note || '—' }}</template>
               </el-table-column>
-              <el-table-column label="证据/历史" width="110" fixed="right">
+              <el-table-column label="操作" width="170" fixed="right">
                 <template #default="{ row }">
-                  <el-button size="small" @click="showAuditHistory(row)">查看历史</el-button>
+                  <el-button size="small" @click="showAuditHistory(row)">历史</el-button>
+                  <el-button size="small" type="primary" plain @click="openAuditReview(row)">复核</el-button>
                 </template>
               </el-table-column>
             </el-table>
             <el-empty v-if="!auditReviews.length && !loadingAuditReviews" description="当前筛选下没有待审计事件" />
+            <el-pagination
+              v-model:current-page="auditPage"
+              v-model:page-size="auditPageSize"
+              :total="auditTotal"
+              :page-sizes="[20, 50, 100]"
+              layout="total, sizes, prev, pager, next"
+              class="audit-pagination"
+              @current-change="loadAuditReviews"
+              @size-change="handleAuditSizeChange"
+            />
           </el-tab-pane>
 
           <!-- 人工记忆 -->
@@ -335,6 +346,27 @@
       </el-table>
     </el-card>
 
+    <!-- 人工复核轨迹审计 -->
+    <el-dialog v-model="reviewDialog" title="人工复核轨迹审计" width="480px">
+      <el-form label-width="80px">
+        <el-form-item label="审计事件">
+          <span>{{ reviewForm.auditLabel }}</span>
+        </el-form-item>
+        <el-form-item label="复核人">
+          <el-input v-model="reviewForm.reviewer" placeholder="请输入复核人" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="reviewForm.note" type="textarea" :rows="3" placeholder="选填：确认或驳回的依据" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="reviewDialog = false">取消</el-button>
+        <el-button type="warning" :loading="reviewSaving" @click="submitAuditReview('reopened')">重新打开</el-button>
+        <el-button type="danger" :loading="reviewSaving" @click="submitAuditReview('rejected')">驳回</el-button>
+        <el-button type="primary" :loading="reviewSaving" @click="submitAuditReview('confirmed')">确认</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 新增人工记忆 -->
     <el-dialog v-model="noteDialog" title="新增人工记忆" width="520px">
       <el-form label-width="80px">
@@ -381,6 +413,12 @@ const noteForm = reactive({ symbol: '', content: '', author: '' })
 const auditStatus = ref('all')
 const auditReviews = ref([])
 const loadingAuditReviews = ref(false)
+const auditPage = ref(1)
+const auditPageSize = ref(50)
+const auditTotal = ref(0)
+const reviewDialog = ref(false)
+const reviewSaving = ref(false)
+const reviewForm = reactive({ auditId: null, auditLabel: '', reviewer: 'human', note: '' })
 
 const commodities = computed(() => store.availableCommodities?.length ? store.availableCommodities : ['RB'])
 const stats = computed(() => detail.value?.stats || {})
@@ -425,7 +463,10 @@ async function loadAll() {
   loading.value = true
   try {
     await loadDetail()
-    if (activeTab.value === 'track-audits') await loadAuditReviews()
+    if (activeTab.value === 'track-audits') {
+      auditPage.value = 1
+      await loadAuditReviews()
+    }
   } finally {
     loading.value = false
   }
@@ -441,14 +482,58 @@ async function loadAuditReviews() {
     const res = await memoryApi.listPositionTrackAuditReviews({
       symbol: symbol.value,
       status: auditStatus.value,
-      limit: 200,
-      offset: 0,
+      limit: auditPageSize.value,
+      offset: (auditPage.value - 1) * auditPageSize.value,
     })
     auditReviews.value = res?.reviews || []
+    auditTotal.value = Number(res?.total || 0)
   } catch (e) {
     ElMessage.error('加载轨迹审计复核队列失败')
   } finally {
     loadingAuditReviews.value = false
+  }
+}
+
+function handleAuditStatusChange() {
+  auditPage.value = 1
+  loadAuditReviews()
+}
+
+function handleAuditSizeChange() {
+  auditPage.value = 1
+  loadAuditReviews()
+}
+
+function openAuditReview(row) {
+  reviewForm.auditId = row.id
+  reviewForm.auditLabel = `${row.symbol} · 审计 #${row.id} · ${row.event_at || ''}`
+  reviewForm.reviewer = 'human'
+  reviewForm.note = ''
+  reviewDialog.value = true
+}
+
+async function submitAuditReview(decision) {
+  if (!reviewForm.auditId) return
+  const reviewer = reviewForm.reviewer.trim()
+  if (!reviewer) {
+    ElMessage.warning('请填写复核人')
+    return
+  }
+  reviewSaving.value = true
+  try {
+    const res = await memoryApi.reviewPositionTrackAudit(reviewForm.auditId, {
+      decision,
+      reviewer,
+      note: reviewForm.note.trim(),
+    })
+    if (res?.status !== 'ok') throw new Error(res?.error || '复核失败')
+    ElMessage.success('复核决策已记录')
+    reviewDialog.value = false
+    await loadAuditReviews()
+  } catch (e) {
+    ElMessage.error(e?.message || '复核失败')
+  } finally {
+    reviewSaving.value = false
   }
 }
 
@@ -634,6 +719,10 @@ onMounted(async () => {
   align-items: center;
   gap: 12px;
   margin-bottom: 10px;
+}
+.audit-pagination {
+  margin-top: 12px;
+  justify-content: flex-end;
 }
 .sub-text {
   color: #909399;

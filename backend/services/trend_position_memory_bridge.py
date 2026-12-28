@@ -106,10 +106,25 @@ class TrendPositionMemoryBridge:
                 },
             })
         # Independent close-price audit is additive; it never mutates the source track.
+        # 已审计过的终态轨迹直接跳过：避免每次快照刷新重算全部历史区间与换月因子。
         audit_date = generated_at[:10]
         for symbol, track in tracks.items():
-            if str(track.get("status") or "") not in ("invalidated", "done"):
+            status = str(track.get("status") or "")
+            if status not in ("invalidated", "done"):
                 continue
+            entry_date = str(track.get("entry_date") or "")
+            end_date = str(track.get("last_eval_date") or "")[:10]
+            if not symbol or not entry_date or not end_date:
+                continue
+            end_date = min(end_date, audit_date)
+            event_id = self.outcome.position_track_audit_event_id(
+                symbol.upper(), entry_date, end_date, status
+            )
+            try:
+                if self.memory.event_exists("position_track_price_audit", event_id):
+                    continue
+            except Exception as exc:
+                logger.warning(f"检查轨迹审计事件失败 {symbol}: {str(exc)[:120]}")
             try:
                 self.outcome.audit_position_track_independently(
                     symbol, track, as_of=audit_date, persist_event=True

@@ -305,6 +305,25 @@ def test_independent_evaluation_is_not_due_before_full_horizon(svc, memory_svc, 
     assert result["target_date"] == days[5]
 
 
+def test_batch_independent_evaluation_skips_already_evaluated(svc, memory_svc, days):
+    ep = _ep("JM", days[0], "long", horizon=5)
+    ep.status = EpisodeStatus.RESOLVED.value
+    ep.id = memory_svc.write_episode(ep)
+
+    first = svc.evaluate_resolved_episodes_independently(as_of=days[10])
+    second = svc.evaluate_resolved_episodes_independently(as_of=days[10])
+
+    assert first["evaluated"] == 1
+    assert second["scanned"] == 1
+    assert second["pending"] == 0
+    assert second["evaluated"] == 0
+    events = [
+        e for e in memory_svc.list_memory_events("JM", limit=20)
+        if e["source"] == "independent_price_evaluation"
+    ]
+    assert len(events) == 1
+
+
 def test_independent_short_evaluation_marks_contract_quality(svc, days):
     ep = _ep("FLAT", days[0], "short", horizon=5)
     result = svc.evaluate_episode_independently(ep, as_of=days[10], persist_event=False)

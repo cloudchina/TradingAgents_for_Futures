@@ -122,6 +122,14 @@ class ScheduledBackfillRunner:
             logger.error(f"回填失败: {e}")
             result["backfill"] = {"error": str(e)}
         try:
+            # 已 resolved 且未评估的 Episode 做独立价格评估；事件幂等，已评估的自动跳过
+            result["independent_evaluations"] = (
+                outcome_service.evaluate_resolved_episodes_independently(symbols=symbols)
+            )
+        except Exception as e:
+            logger.error(f"独立价格评估失败: {e}")
+            result["independent_evaluations"] = {"error": str(e)}
+        try:
             # 无人值守的每日调度默认不做 LLM 二次校验（避免不可控的模型调用与费用），
             # 只更新证据数；需要真正 promote 时用 API /consolidate 或将该开关打开
             result["consolidate"] = outcome_service.consolidate_semantics(
