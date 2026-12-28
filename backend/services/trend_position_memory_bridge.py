@@ -12,6 +12,7 @@ from loguru import logger
 
 from services.memory_service import memory_service
 from services.position_service import position_service
+from services.outcome_service import OutcomeService
 
 SOURCE = "trend_position"
 
@@ -22,9 +23,10 @@ def _event_id(*parts: Any) -> int:
 
 
 class TrendPositionMemoryBridge:
-    def __init__(self, memory_svc=None, position_svc=None):
+    def __init__(self, memory_svc=None, position_svc=None, outcome_svc=None):
         self.memory = memory_svc or memory_service
         self.position = position_svc or position_service
+        self.outcome = outcome_svc or OutcomeService(svc=self.memory)
 
     def sync_snapshot(self, snapshot: dict | None = None) -> dict[str, int]:
         snapshot = snapshot if snapshot is not None else self.position.get_snapshot()
@@ -103,6 +105,17 @@ class TrendPositionMemoryBridge:
                     "last_eval_date": track.get("last_eval_date"),
                 },
             })
+        # Independent close-price audit is additive; it never mutates the source track.
+        audit_date = generated_at[:10]
+        for symbol, track in tracks.items():
+            if str(track.get("status") or "") not in ("invalidated", "done"):
+                continue
+            try:
+                self.outcome.audit_position_track_independently(
+                    symbol, track, as_of=audit_date, persist_event=True
+                )
+            except Exception as exc:
+                logger.warning(f"独立价格审计失败 {symbol}: {str(exc)[:120]}")
         try:
             inserted = self.memory.write_external_events(SOURCE, records)
         except Exception:
