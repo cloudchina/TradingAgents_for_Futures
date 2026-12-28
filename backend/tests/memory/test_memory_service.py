@@ -340,3 +340,50 @@ def test_position_track_audit_review_validates_target_and_decision(memory_svc: M
     with pytest.raises(ValueError):
         memory_svc.record_position_track_audit_review(event["id"], "unknown", "reviewer")
 
+
+
+def test_position_track_audit_review_queue_tracks_latest_state(memory_svc: MemoryService):
+    memory_svc.write_external_events("position_track_price_audit", [
+        {
+            "source_event_id": 9911, "symbol": "RB", "contract": "RB2705",
+            "event_type": "position_track_price_audit", "event_at": "2026-12-27",
+            "payload": {"review_flag": "review_required", "track_status": "invalidated"},
+        },
+        {
+            "source_event_id": 9912, "symbol": "CU", "contract": "CU2705",
+            "event_type": "position_track_price_audit", "event_at": "2026-12-28",
+            "payload": {"review_flag": "review_required", "track_status": "done"},
+        },
+    ])
+    audits = {
+        row["symbol"]: row
+        for row in memory_svc.list_position_track_audit_reviews(limit=10)
+    }
+    rb_id = audits["RB"]["id"]
+    cu_id = audits["CU"]["id"]
+
+    queue = memory_svc.list_position_track_audit_review_queue()
+    assert {row["symbol"]: row["review_status"] for row in queue} == {
+        "RB": "pending", "CU": "pending",
+    }
+
+    memory_svc.record_position_track_audit_review(rb_id, "confirmed", "reviewer-A")
+    memory_svc.record_position_track_audit_review(cu_id, "rejected", "reviewer-B")
+    queue = memory_svc.list_position_track_audit_review_queue()
+    assert {row["symbol"]: row["review_status"] for row in queue} == {
+        "RB": "confirmed", "CU": "rejected",
+    }
+    assert memory_svc.list_position_track_audit_review_queue(status="confirmed")[0]["symbol"] == "RB"
+    assert memory_svc.list_position_track_audit_review_queue(status="rejected")[0]["symbol"] == "CU"
+
+    memory_svc.record_position_track_audit_review(rb_id, "reopened", "reviewer-C")
+    reopened = memory_svc.list_position_track_audit_review_queue(symbol="RB")[0]
+    assert reopened["review_status"] == "pending"
+    assert reopened["latest_review"]["payload"]["decision"] == "reopened"
+    assert len(memory_svc.list_position_track_audit_review_history(rb_id)) == 2
+    assert memory_svc.list_position_track_audit_review_queue(symbol="CU", status="pending") == []
+
+
+def test_position_track_audit_review_queue_rejects_unknown_status(memory_svc: MemoryService):
+    with pytest.raises(ValueError):
+        memory_svc.list_position_track_audit_review_queue(status="closed")
