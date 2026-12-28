@@ -823,3 +823,13 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - 复核清单保留原始事件字段和完整 payload，便于定位入场日期、结束日期、轨迹状态、收盘方向证据、换月及数据质量标记。
 - 该清单是运维/研究审阅接口，不自动进入 MemoryContext，不参与命中率、语义巩固或交易决策；审阅结论应另行留痕，不覆盖原始审计事实。
 - Episode 与轨迹的自动关联暂不因品种和日期相近而建立。后续必须先验证合约身份、方向一致性及观察窗口重叠，并保留关联置信度和可解释原因；证据不足时保持未关联。
+
+
+### 11.9 Episode 与终态轨迹的严格证据关联（2026-12-28）
+
+- 新增 `MemoryService.list_episode_track_evidence_links()`，只读对照 `trend_position/position_track_outcome` 事件与 canonical Episode；不写回事件、不改写 Episode，也不进入分析 prompt。
+- 强关联必须同时满足：品种一致、Episode.analysis_date 与轨迹 entry_date 精确一致、两侧合约非空且代码精确一致、方向归一化后完全一致、轨迹观察窗口有效且 Episode horizon 为正。
+- 仅凭品种一致或日期接近不建立关联；合约缺失/不一致、方向缺失/不一致、日期不一致或观察窗口无效均 fail closed，并返回可解释原因。
+- 一个轨迹入场日若有多个 canonical Episode，逐条返回候选及各自原因；只有满足全部条件的候选才标记 `strong_exact`。没有同日 Episode 时明确返回 `episode_not_found_on_track_entry_date`。
+- 当前关联是研究审阅用的只读候选结果，不创建持久化 link 事件、不自动合并证据、不影响价格审计复核清单、命中率、Semantic 或交易决策。后续若要持久化关联，需先验证样本并定义人工确认/撤销流程。
+- 回归测试覆盖精确匹配，以及合约与方向任一不符时的 fail-closed 行为。
