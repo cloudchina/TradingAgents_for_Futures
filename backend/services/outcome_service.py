@@ -458,6 +458,78 @@ class OutcomeService:
                 logger.warning(f"[outcome] 独立评估事件写入失败 episode={ep.id}: {str(exc)[:120]}")
         return result
 
+    def audit_position_track_independently(
+        self, symbol: str, track: Dict[str, Any], as_of: Optional[str] = None,
+        persist_event: bool = True,
+    ) -> Dict[str, Any]:
+        """Audit a terminal position track using adjusted continuous close prices.
+
+        Track extrema are intraday high/low while this audit is close-based. A
+        directional disagreement is a review hint, never proof the track is wrong.
+        """
+        sym = str(symbol or track.get("symbol") or "").upper()
+        entry_date = str(track.get("entry_date") or "")
+        end_date = str(track.get("last_eval_date") or "")[:10]
+        status = str(track.get("status") or "")
+        bias = str(track.get("bias") or "")
+        base = {
+            "evaluator": "position_track_price_auditor",
+            "evaluator_version": "1.0",
+            "symbol": sym, "entry_date": entry_date, "end_date": end_date,
+            "track_status": status, "bias": bias,
+            "track_closed_at": track.get("closed_at"),
+            "track_closed_reason": track.get("closed_reason"),
+            "track_days_tracked": track.get("days_tracked"),
+            "track_max_favorable_pct_intraday": track.get("max_favorable_pct"),
+            "track_max_adverse_pct_intraday": track.get("max_adverse_pct"),
+            "price_basis": "adjusted_main_continuous_close",
+            "interpretation_limit": "轨迹极值为日内high/low，失效也可能由ATR或结构规则触发；收盘价方向分歧仅提示复核。",
+        }
+        if not sym or not entry_date or not end_date or status not in ("invalidated", "done"):
+            return {**base, "audit_status": "unverifiable", "reason": "incomplete_track"}
+        today = as_of or date.today().isoformat()
+        end_date = min(end_date, today)
+        series = self.load_price_series(sym)
+        lo = series.index_of(entry_date) if series else None
+        hi = series.index_of(end_date) if series else None
+        if series is None or lo is None or hi is None or hi <= lo:
+            return {**base, "end_date": end_date, "audit_status": "unverifiable", "reason": "no_price"}
+        returns, rolled, degraded = self.window_returns(series, lo, hi)
+        direction = "long" if bias == "偏多" else ("short" if bias == "偏空" else "neutral")
+        sign = 1.0 if direction == "long" else (-1.0 if direction == "short" else 0.0)
+        signed = [sign * value for value in returns] if sign else [0.0 for _ in returns]
+        favorable = [max(0.0, value) for value in signed]
+        adverse = [max(0.0, -value) for value in signed]
+        final_signed = signed[-1]
+        price_direction = "neutral" if direction == "neutral" else ("favorable" if final_signed > 0 else ("adverse" if final_signed < 0 else "flat"))
+        review = (status == "invalidated" and price_direction == "favorable") or (status == "done" and price_direction == "adverse")
+        flags = []
+        if not series.has_contract_map: flags.append("contract_map_missing")
+        if degraded: flags.append("roll_adjustment_degraded")
+        result = {
+            **base, "end_date": end_date, "audit_status": "evaluated",
+            "direction": direction, "price_direction_at_close": price_direction,
+            "directional_return": round(final_signed, 6),
+            "mfe_close": round(max(favorable), 6), "mae_close": round(max(adverse), 6),
+            "holding_days": hi - lo, "rolled": bool(rolled),
+            "contracts_in_window": series.contracts_in(lo, hi),
+            "data_quality": "degraded" if flags else "complete",
+            "data_quality_flags": flags,
+            "review_flag": "review_required" if review else "no_directional_conflict_detected",
+        }
+        if persist_event:
+            identity = f"{sym}|{entry_date}|{end_date}|{status}|position-track-audit-v1"
+            event_id = int(hashlib.sha256(identity.encode("utf-8")).hexdigest()[:15], 16)
+            try:
+                self.svc.write_external_events("position_track_price_audit", [{
+                    "source_event_id": event_id, "item_id": f"{sym}:{entry_date}",
+                    "symbol": sym, "contract": str(track.get("contract") or ""),
+                    "event_type": "position_track_price_audit", "event_at": end_date,
+                    "payload": result,
+                }])
+            except Exception as exc:
+                logger.warning(f"[outcome] 关键位置轨迹审计事件写入失败 {sym}: {str(exc)[:120]}")
+        return result
     def _bump_injections(self, ep: Episode, outcome: Dict[str, Any]) -> int:
         """【三评 B】把本次注入的 semantic × 本次 outcome.hit 回写到 invoked_count。
 
