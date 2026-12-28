@@ -425,6 +425,7 @@ async function loadAll() {
   loading.value = true
   try {
     await loadDetail()
+    if (activeTab.value === 'track-audits') await loadAuditReviews()
   } finally {
     loading.value = false
   }
