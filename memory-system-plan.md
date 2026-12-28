@@ -850,3 +850,11 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - 没有人工决策时为 `pending`；最新决策为 `confirmed` 或 `rejected` 时显示对应状态；最新决策为 `reopened` 时重新回到 `pending`，但完整历史仍保留在独立复核事件中。
 - 支持品种过滤、状态过滤、limit/offset 分页；不修改原始价格审计事件，不将复核状态注入 AI 分析上下文，也不改变 Episode、Semantic 或交易行为。
 - 回归测试覆盖初始待处理、确认、驳回、重新打开、状态过滤与历史保留。复核人身份仍必须在未来 API/UI 层由可信认证上下文提供，不能信任客户端自由填写的 reviewer 字符串。
+
+
+### 11.12 复核队列只读 API 与前端入口（2026-12-28）
+
+- 新增只读接口：`GET /api/memory/position-track-audits/reviews`，支持 symbol/status/limit/offset；以及 `GET /api/memory/position-track-audits/reviews/{audit_event_id}/history`，读取完整 append-only 复核历史。
+- 记忆体系页面新增“轨迹审计复核”标签页，展示待复核/已确认/已驳回队列，并允许查看单条审计的历史决策。
+- 当前页面明确标注为只读，不开放复核写入按钮。仓库现有路由没有可复用的认证用户身份依赖，现存语义复核 API 仍由请求体传入 reviewer；在认证体系建立前，不把同样的身份信任缺陷复制到新的价格审计复核写接口。
+- 后续需先确定登录/会话认证方案与用户主体字段，再由后端从可信请求上下文解析 reviewer，并为复核写入增加权限校验、CSRF/来源保护（视认证方式）和 API 测试。
