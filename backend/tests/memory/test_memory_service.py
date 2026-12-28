@@ -256,3 +256,46 @@ def test_position_track_audit_review_queue_filters_and_paginates(memory_svc: Mem
     assert [e["source_event_id"] for e in rb_next] == [1]
     assert rb_next[0]["payload"]["review_flag"] == "review_required"
 
+
+def test_episode_track_evidence_link_requires_exact_contract_direction_and_entry_date(memory_svc: MemoryService):
+    memory_svc.write_episode(_make_episode(
+        symbol="RB", date="2026-12-20", run_id="same-entry",
+        contract="RB2705", direction="long",
+    ))
+    memory_svc.write_external_events("trend_position", [{
+        "source_event_id": 8801, "item_id": "RB", "symbol": "RB",
+        "contract": "RB2705", "event_type": "position_track_outcome",
+        "event_at": "2026-12-27",
+        "payload": {
+            "entry_date": "2026-12-20", "last_eval_date": "2026-12-27",
+            "bias": "偏多", "horizon": 5, "status": "invalidated",
+        },
+    }])
+    links = memory_svc.list_episode_track_evidence_links("rb")
+    assert len(links) == 1
+    assert links[0]["status"] == "matched"
+    assert links[0]["matched_episode_ids"]
+    assert links[0]["candidates"][0]["match_type"] == "strong_exact"
+    assert links[0]["candidates"][0]["reasons"] == []
+
+
+def test_episode_track_evidence_link_fails_closed_on_contract_or_direction_mismatch(memory_svc: MemoryService):
+    memory_svc.write_episode(_make_episode(
+        symbol="RB", date="2026-12-20", run_id="different-contract",
+        contract="RB2709", direction="short",
+    ))
+    memory_svc.write_external_events("trend_position", [{
+        "source_event_id": 8802, "item_id": "RB", "symbol": "RB",
+        "contract": "RB2705", "event_type": "position_track_outcome",
+        "event_at": "2026-12-27",
+        "payload": {
+            "entry_date": "2026-12-20", "last_eval_date": "2026-12-27",
+            "bias": "偏多", "horizon": 5, "status": "invalidated",
+        },
+    }])
+    links = memory_svc.list_episode_track_evidence_links("RB")
+    candidate = links[0]["candidates"][0]
+    assert links[0]["status"] == "unmatched"
+    assert candidate["matched"] is False
+    assert "contract_mismatch" in candidate["reasons"]
+    assert "direction_mismatch" in candidate["reasons"]
