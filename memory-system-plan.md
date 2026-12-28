@@ -816,3 +816,10 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 - 仅当方向证据值得复核时标记 review_required：invalidated 但收盘方向有利，或 done 但收盘方向不利。该标记是人工审阅提示，不代表轨迹状态错误；ATR、结构破坏、区间突破等规则可能先于收盘方向变化触发。
 - 审计写入 position_track_price_audit 事实事件，按品种、入场日、结束日、状态和审计版本幂等；不修改 tracks.json、原始 position_track_outcome 或 Episode。
 - 缺行情、缺合约映射、复权失败均显式标记；没有足够价格证据时不生成方向结论。
+
+11.8 终态轨迹价格审计复核清单（2026-12-28）
+
+- MemoryService.list_position_track_audit_reviews 提供只读查询入口，仅返回 source/event_type 为 position_track_price_audit 且 payload.review_flag=review_required 的事件；支持品种过滤、上限与 offset 分页，按 event_at/id 倒序。
+- 复核清单保留原始事件字段和完整 payload，便于定位入场日期、结束日期、轨迹状态、收盘方向证据、换月及数据质量标记。
+- 该清单是运维/研究审阅接口，不自动进入 MemoryContext，不参与命中率、语义巩固或交易决策；审阅结论应另行留痕，不覆盖原始审计事实。
+- Episode 与轨迹的自动关联暂不因品种和日期相近而建立。后续必须先验证合约身份、方向一致性及观察窗口重叠，并保留关联置信度和可解释原因；证据不足时保持未关联。
