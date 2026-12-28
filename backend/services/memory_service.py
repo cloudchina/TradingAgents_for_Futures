@@ -896,6 +896,8 @@ class MemoryService:
         status = str(status or "all").strip().lower()
         if status not in {"all", "pending", "confirmed", "rejected"}:
             raise ValueError("status must be all, pending, confirmed, or rejected")
+        page_size = max(1, min(int(limit), 500))
+        start = max(0, int(offset))
         clauses = [
             "a.source=?", "a.event_type=?",
             "json_extract(a.payload, '$.review_flag')=?",
@@ -907,6 +909,14 @@ class MemoryService:
         if symbol:
             clauses.append("UPPER(a.symbol)=UPPER(?)")
             params.append(str(symbol).strip())
+        status_expr = (
+            "CASE WHEN json_extract(r.payload, '$.decision') "
+            "IN ('confirmed', 'rejected') "
+            "THEN json_extract(r.payload, '$.decision') ELSE 'pending' END"
+        )
+        if status != "all":
+            clauses.append(status_expr + "=?")
+            params.append(status)
         sql = """
             SELECT a.*,
                    r.id AS latest_review_id,
@@ -923,7 +933,9 @@ class MemoryService:
               )
             WHERE """ + " AND ".join(clauses) + """
             ORDER BY a.event_at DESC, a.id DESC
+            LIMIT ? OFFSET ?
         """
+        params.extend([page_size, start])
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
 
@@ -942,10 +954,9 @@ class MemoryService:
             except Exception:
                 latest_payload = None
             decision = (latest_payload or {}).get("decision")
-            review_status = decision if decision in {"confirmed", "rejected"} else "pending"
-            if status != "all" and review_status != status:
-                continue
-            item["review_status"] = review_status
+            item["review_status"] = (
+                decision if decision in {"confirmed", "rejected"} else "pending"
+            )
             item["latest_review"] = (
                 {
                     "id": latest_review_id,
@@ -955,10 +966,7 @@ class MemoryService:
                 if latest_payload is not None else None
             )
             result.append(item)
-
-        start = max(0, int(offset))
-        page_size = max(1, min(int(limit), 500))
-        return result[start:start + page_size]
+        return result
 
     def record_position_track_audit_review(
         self, audit_event_id: int, decision: str, reviewer: str, note: str = "",
