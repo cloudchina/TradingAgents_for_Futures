@@ -243,6 +243,46 @@
             </el-descriptions>
           </el-tab-pane>
 
+          <!-- 终态轨迹审计复核 -->
+          <el-tab-pane label="🧾 轨迹审计复核" name="track-audits" lazy>
+            <div class="note-toolbar">
+              <el-select v-model="auditStatus" style="width: 150px" @change="loadAuditReviews">
+                <el-option label="全部状态" value="all" />
+                <el-option label="待复核" value="pending" />
+                <el-option label="已确认" value="confirmed" />
+                <el-option label="已驳回" value="rejected" />
+              </el-select>
+              <el-button size="small" :loading="loadingAuditReviews" @click="loadAuditReviews">
+                刷新队列
+              </el-button>
+              <span class="sub-text">当前只开放只读查看；人工决策写入待可信身份认证接入后开放。</span>
+            </div>
+            <el-table :data="auditReviews" size="small" border max-height="420">
+              <el-table-column prop="symbol" label="品种" width="80" />
+              <el-table-column prop="contract" label="合约" width="100" />
+              <el-table-column prop="event_at" label="审计时间" width="170" />
+              <el-table-column label="复核状态" width="100">
+                <template #default="{ row }">
+                  <el-tag :type="row.review_status === 'confirmed' ? 'success' : row.review_status === 'rejected' ? 'danger' : 'warning'" size="small">
+                    {{ row.review_status === 'confirmed' ? '已确认' : row.review_status === 'rejected' ? '已驳回' : '待复核' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="最新复核人" width="120">
+                <template #default="{ row }">{{ row.latest_review?.payload?.reviewer || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="最新备注" min-width="220" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.latest_review?.payload?.note || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="证据/历史" width="110" fixed="right">
+                <template #default="{ row }">
+                  <el-button size="small" @click="showAuditHistory(row)">查看历史</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-if="!auditReviews.length && !loadingAuditReviews" description="当前筛选下没有待审计事件" />
+          </el-tab-pane>
+
           <!-- 人工记忆 -->
           <el-tab-pane label="✍️ 人工记忆" name="notes">
             <div class="note-toolbar">
@@ -338,6 +378,9 @@ const graph = ref({ nodes: [], edges: [] })
 const noteDialog = ref(false)
 const savingNote = ref(false)
 const noteForm = reactive({ symbol: '', content: '', author: '' })
+const auditStatus = ref('all')
+const auditReviews = ref([])
+const loadingAuditReviews = ref(false)
 
 const commodities = computed(() => store.availableCommodities?.length ? store.availableCommodities : ['RB'])
 const stats = computed(() => detail.value?.stats || {})
@@ -384,6 +427,42 @@ async function loadAll() {
     await loadDetail()
   } finally {
     loading.value = false
+  }
+}
+
+async function loadAuditReviews() {
+  loadingAuditReviews.value = true
+  try {
+    const res = await memoryApi.listPositionTrackAuditReviews({
+      symbol: symbol.value,
+      status: auditStatus.value,
+      limit: 200,
+      offset: 0,
+    })
+    auditReviews.value = res?.reviews || []
+  } catch (e) {
+    ElMessage.error('加载轨迹审计复核队列失败')
+  } finally {
+    loadingAuditReviews.value = false
+  }
+}
+
+async function showAuditHistory(row) {
+  try {
+    const res = await memoryApi.getPositionTrackAuditReviewHistory(row.id)
+    const history = res?.history || []
+    const detailText = history.length
+      ? history.map((item) => {
+          const p = item.payload || {}
+          return `${p.reviewed_at || item.event_at}｜${p.decision}｜${p.reviewer || '未知复核人'}\n${p.note || '无备注'}`
+        }).join('\n\n')
+      : '尚无人工复核记录。'
+    await ElMessageBox.alert(detailText, `复核历史 · ${row.symbol} · 审计 #${row.id}`, {
+      confirmButtonText: '关闭',
+      customClass: 'audit-history-dialog',
+    })
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error('读取复核历史失败')
   }
 }
 
