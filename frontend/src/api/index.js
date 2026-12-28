@@ -99,6 +99,11 @@ export const memoryApi = {
   addNote: (data) => api.post('/memory/note', data),
   listNotes: (symbol) => api.get('/memory/notes', { params: symbol ? { symbol } : {} }),
   deleteNote: (id) => api.delete(`/memory/notes/${id}`),
+  // 终态轨迹价格审计复核（只读队列与完整历史）
+  listPositionTrackAuditReviews: (params = {}) =>
+    api.get('/memory/position-track-audits/reviews', { params }),
+  getPositionTrackAuditReviewHistory: (auditEventId) =>
+    api.get(`/memory/position-track-audits/reviews/${auditEventId}/history`),
   // 语义记忆人工覆盖（决策3）
   reviewSemantic: (id, action, reviewer = 'human') =>
     api.post(`/memory/semantics/${id}/review`, { action, reviewer }),
