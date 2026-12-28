@@ -855,6 +855,7 @@ related_relevance = relation_strength_static × |corr_dynamic| × recency_factor
 ### 11.12 复核队列只读 API 与前端入口（2026-12-28）
 
 - 新增只读接口：`GET /api/memory/position-track-audits/reviews`，支持 symbol/status/limit/offset；以及 `GET /api/memory/position-track-audits/reviews/{audit_event_id}/history`，读取完整 append-only 复核历史。
-- 记忆体系页面新增“轨迹审计复核”标签页，展示待复核/已确认/已驳回队列，并允许查看单条审计的历史决策。
+- 记忆体系页面新增“轨迹审计复核”标签页，展示待复核/已确认/已驳回队列，并允许查看单条审计的历史决策；队列在数据库层完成状态过滤与分页，避免先加载全部审计记录再切页。
+- 新增前端 CI 工作流 `.github/workflows/frontend-build.yml`，对前端改动执行 `npm ci && npm run build`。
 - 当前页面明确标注为只读，不开放复核写入按钮。仓库现有路由没有可复用的认证用户身份依赖，现存语义复核 API 仍由请求体传入 reviewer；在认证体系建立前，不把同样的身份信任缺陷复制到新的价格审计复核写接口。
 - 后续需先确定登录/会话认证方案与用户主体字段，再由后端从可信请求上下文解析 reviewer，并为复核写入增加权限校验、CSRF/来源保护（视认证方式）和 API 测试。
