@@ -935,6 +935,8 @@ class MemoryService:
             except Exception:
                 item["payload"] = {}
             raw_latest = item.pop("latest_review_payload", None)
+            latest_review_id = item.pop("latest_review_id", None)
+            latest_review_at = item.pop("latest_review_at", None)
             try:
                 latest_payload = json.loads(raw_latest) if raw_latest else None
             except Exception:
@@ -946,8 +948,8 @@ class MemoryService:
             item["review_status"] = review_status
             item["latest_review"] = (
                 {
-                    "id": item.pop("latest_review_id"),
-                    "event_at": item.pop("latest_review_at"),
+                    "id": latest_review_id,
+                    "event_at": latest_review_at,
                     "payload": latest_payload,
                 }
                 if latest_payload is not None else None
