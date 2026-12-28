@@ -887,6 +887,100 @@ class MemoryService:
             result.append(item)
         return result
 
+    def list_episode_track_evidence_links(
+        self, symbol: Optional[str] = None, limit: int = 100,
+    ) -> List[Dict[str, Any]]:
+        """Read-only strict links between terminal position tracks and Episodes.
+
+        A strong link requires exact symbol, entry/analysis date, non-empty exact
+        contract, matching normalized direction, and a non-empty overlapping
+        observation window. Missing evidence is reported as a reason, never
+        guessed from symbol/date proximity alone. Results are not persisted or
+        injected into analysis context.
+        """
+        clauses = ["source=?", "event_type=?"]
+        params: List[Any] = ["trend_position", "position_track_outcome"]
+        if symbol:
+            clauses.append("UPPER(symbol)=UPPER(?)")
+            params.append(str(symbol).strip())
+        params.append(max(1, min(int(limit), 500)))
+        sql = (
+            "SELECT * FROM memory_events WHERE " + " AND ".join(clauses)
+            + " ORDER BY event_at DESC, id DESC LIMIT ?"
+        )
+        with self._connect() as conn:
+            track_rows = conn.execute(sql, params).fetchall()
+            links: List[Dict[str, Any]] = []
+            for track_row in track_rows:
+                track_event = dict(track_row)
+                try:
+                    track_payload = json.loads(track_event.get("payload") or "{}")
+                except Exception:
+                    track_payload = {}
+                track_event["payload"] = track_payload
+                entry_date = str(track_payload.get("entry_date") or "")
+                last_eval_date = str(track_payload.get("last_eval_date") or "")
+                track_contract = str(track_event.get("contract") or "").strip().upper()
+                bias = str(track_payload.get("bias") or "").strip().lower()
+                track_direction = {
+                    "偏多": "long", "看多": "long", "long": "long", "bullish": "long",
+                    "偏空": "short", "看空": "short", "short": "short", "bearish": "short",
+                    "中性": "neutral", "neutral": "neutral",
+                }.get(bias)
+                reasons: List[str] = []
+                if not entry_date:
+                    reasons.append("track_entry_date_missing")
+                if not last_eval_date or (entry_date and last_eval_date < entry_date):
+                    reasons.append("track_observation_window_invalid")
+                if not track_contract:
+                    reasons.append("track_contract_missing")
+                if not track_direction:
+                    reasons.append("track_direction_unrecognized")
+
+                episode_rows = []
+                if entry_date:
+                    episode_rows = conn.execute(
+                        "SELECT * FROM episodes WHERE UPPER(symbol)=UPPER(?) "
+                        "AND analysis_date=? AND is_canonical=1 ORDER BY id DESC",
+                        (track_event.get("symbol") or "", entry_date),
+                    ).fetchall()
+                candidates = []
+                for episode_row in episode_rows:
+                    episode = self._row_to_episode(episode_row)
+                    candidate_reasons = list(reasons)
+                    episode_contract = str(episode.contract or "").strip().upper()
+                    if not episode_contract:
+                        candidate_reasons.append("episode_contract_missing")
+                    elif track_contract and episode_contract != track_contract:
+                        candidate_reasons.append("contract_mismatch")
+                    if not track_direction:
+                        pass
+                    elif episode.direction != track_direction:
+                        candidate_reasons.append("direction_mismatch")
+                    if entry_date and last_eval_date and last_eval_date >= entry_date:
+                        # Exact entry/analysis-date equality already anchors the
+                        # windows; require a positive Episode horizon as well.
+                        if int(episode.horizon or 0) <= 0:
+                            candidate_reasons.append("episode_horizon_invalid")
+                    candidates.append({
+                        "episode": episode.model_dump(),
+                        "matched": not candidate_reasons,
+                        "match_type": "strong_exact" if not candidate_reasons else "unmatched",
+                        "reasons": candidate_reasons,
+                    })
+                if not candidates:
+                    reasons.append("episode_not_found_on_track_entry_date")
+                links.append({
+                    "track_event": track_event,
+                    "candidates": candidates,
+                    "matched_episode_ids": [
+                        item["episode"]["id"] for item in candidates if item["matched"]
+                    ],
+                    "status": "matched" if any(item["matched"] for item in candidates) else "unmatched",
+                    "reasons": reasons if not candidates else [],
+                })
+        return links
+
     def list_memory_events(self, symbol: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
         """运维/审计列表；分析 prompt 应使用带 as-of 的 search_memory_events。"""
         sql = "SELECT * FROM memory_events"
