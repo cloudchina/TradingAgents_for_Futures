@@ -212,6 +212,40 @@ async def delete_note(note_id: int) -> Dict[str, Any]:
     return {"status": "ok" if ok else "not_found", "deleted": ok}
 
 
+
+@router.get("/position-track-audits/reviews")
+async def list_position_track_audit_reviews(
+    symbol: Optional[str] = None,
+    status: str = "all",
+    limit: int = 100,
+    offset: int = 0,
+) -> Dict[str, Any]:
+    """只读终态轨迹审计复核队列。"""
+    try:
+        reviews = memory_service.list_position_track_audit_review_queue(
+            symbol=symbol, status=status, limit=limit, offset=offset,
+        )
+        return {
+            "status": "ok",
+            "count": len(reviews),
+            "symbol": symbol.upper() if symbol else None,
+            "review_status": status,
+            "limit": max(1, min(limit, 500)),
+            "offset": max(0, offset),
+            "reviews": reviews,
+        }
+    except ValueError as e:
+        return {"status": "failed", "error": str(e)}
+
+
+@router.get("/position-track-audits/reviews/{audit_event_id}/history")
+async def get_position_track_audit_review_history(audit_event_id: int) -> Dict[str, Any]:
+    """读取单条价格审计事件的完整人工复核历史。"""
+    if audit_event_id <= 0:
+        return {"status": "failed", "error": "audit_event_id 必须为正整数"}
+    history = memory_service.list_position_track_audit_review_history(audit_event_id)
+    return {"status": "ok", "audit_event_id": audit_event_id, "history": history}
+
 @router.post("/semantics/{semantic_id}/review")
 async def review_semantic(semantic_id: int, req: ReviewRequest) -> Dict[str, Any]:
     """语义记忆人工覆盖（【二评 / 决策 3】人工通道）。
