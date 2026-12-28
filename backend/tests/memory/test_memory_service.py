@@ -299,3 +299,44 @@ def test_episode_track_evidence_link_fails_closed_on_contract_or_direction_misma
     assert candidate["matched"] is False
     assert "contract_mismatch" in candidate["reasons"]
     assert "direction_mismatch" in candidate["reasons"]
+
+def test_position_track_audit_review_is_append_only_and_reopenable(memory_svc: MemoryService):
+    memory_svc.write_external_events("position_track_price_audit", [{
+        "source_event_id": 9901, "item_id": "track-1", "symbol": "RB",
+        "contract": "RB2705", "event_type": "position_track_price_audit",
+        "event_at": "2026-12-27",
+        "payload": {"review_flag": "review_required", "track_status": "invalidated"},
+    }])
+    audit = memory_svc.list_position_track_audit_reviews("RB")[0]
+    original_payload = dict(audit["payload"])
+
+    memory_svc.record_position_track_audit_review(
+        audit["id"], "confirmed", "reviewer-A", "收盘证据支持复核提示"
+    )
+    memory_svc.record_position_track_audit_review(
+        audit["id"], "reopened", "reviewer-B", "补充合约换月资料后重新审阅"
+    )
+    history = memory_svc.list_position_track_audit_review_history(audit["id"])
+    assert [e["payload"]["decision"] for e in history] == ["confirmed", "reopened"]
+    assert [e["payload"]["reviewer"] for e in history] == ["reviewer-A", "reviewer-B"]
+    assert history[0]["payload"]["note"]
+    # Human decisions append separate events; source audit fact stays untouched.
+    still_original = memory_svc.list_position_track_audit_reviews("RB")[0]
+    assert still_original["payload"] == original_payload
+    assert still_original["source_event_id"] == 9901
+
+
+def test_position_track_audit_review_validates_target_and_decision(memory_svc: MemoryService):
+    with pytest.raises(ValueError):
+        memory_svc.record_position_track_audit_review(12345, "confirmed", "reviewer")
+    memory_svc.write_external_events("position_track_price_audit", [{
+        "source_event_id": 9902, "symbol": "CU", "contract": "CU2705",
+        "event_type": "position_track_price_audit", "event_at": "2026-12-27",
+        "payload": {"review_flag": "no_directional_conflict_detected"},
+    }])
+    event = memory_svc.list_memory_events("CU")[0]
+    with pytest.raises(ValueError):
+        memory_svc.record_position_track_audit_review(event["id"], "confirmed", "reviewer")
+    with pytest.raises(ValueError):
+        memory_svc.record_position_track_audit_review(event["id"], "unknown", "reviewer")
+
