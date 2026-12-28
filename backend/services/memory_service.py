@@ -963,7 +963,7 @@ class MemoryService:
                         if int(episode.horizon or 0) <= 0:
                             candidate_reasons.append("episode_horizon_invalid")
                     candidates.append({
-                        "episode": episode.model_dump(),
+                        "episode": episode.dict(),
                         "matched": not candidate_reasons,
                         "match_type": "strong_exact" if not candidate_reasons else "unmatched",
                         "reasons": candidate_reasons,
